@@ -2,7 +2,6 @@
 //! interface. These tests pin them byte for byte, so that a refactoring of the audit
 //! types cannot change what a Nostr decision looks like on disk.
 
-use nostr::key::PublicKey;
 use nostr_remote_signer_core::{AuditRecord, Decision, DenyReason};
 
 const IDENTITY: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
@@ -12,8 +11,8 @@ const AT: u64 = 1_791_323_857;
 fn record(agent: Option<&str>, method: &str, kind: Option<u16>, decision: Decision) -> AuditRecord {
     AuditRecord {
         at: AT,
-        identity: PublicKey::parse(IDENTITY).unwrap(),
-        caller: PublicKey::parse(CALLER).unwrap(),
+        identity: IDENTITY.to_string(),
+        caller: CALLER.to_string(),
         agent: agent.map(String::from),
         method: method.to_string(),
         kind,

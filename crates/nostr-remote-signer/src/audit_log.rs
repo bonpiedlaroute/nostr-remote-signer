@@ -366,12 +366,12 @@ mod tests {
             }))
             .unwrap();
 
-        let caller = Keys::generate().public_key();
+        let caller = Keys::generate().public_key().to_hex();
         for _ in 0..3 {
             sink.record(AuditRecord {
                 at: unix_now(),
-                identity: caller,
-                caller,
+                identity: caller.clone(),
+                caller: caller.clone(),
                 agent: Some("bot".into()),
                 method: "ping".into(),
                 kind: None,

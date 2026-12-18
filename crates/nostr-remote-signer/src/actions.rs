@@ -149,8 +149,8 @@ impl<S: AuditSink> NostrConnectSignerActions for PolicyActions<S> {
 
         self.gate.audit.record(AuditRecord {
             at: unix_now(),
-            identity: self.identity,
-            caller: *caller,
+            identity: self.identity.to_hex(),
+            caller: caller.to_hex(),
             agent,
             method: req.method().to_string(),
             kind,

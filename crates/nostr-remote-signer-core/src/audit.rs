@@ -5,8 +5,6 @@
 
 use core::fmt;
 
-use nostr::key::PublicKey;
-
 /// Seconds since the Unix epoch. One clock for every journal line, so records and gap
 /// markers can be ordered against each other.
 pub fn unix_now() -> u64 {
@@ -66,10 +64,11 @@ impl Decision {
 pub struct AuditRecord {
     /// Unix seconds.
     pub at: u64,
-    /// The custodied identity addressed.
-    pub identity: PublicKey,
-    /// The NIP-46 client key that sent the request.
-    pub caller: PublicKey,
+    /// The custodied key addressed, as its protocol names it: for Nostr, the public key
+    /// in hex.
+    pub identity: String,
+    /// Who sent the request, named the same way: for Nostr, the NIP-46 client key.
+    pub caller: String,
     /// The agent behind the caller, if any — even a revoked one.
     pub agent: Option<String>,
     /// NIP-46 method name, as on the wire: `sign_event`, `get_public_key`…
@@ -89,8 +88,8 @@ impl AuditRecord {
         };
         serde_json::json!({
             "at": self.at,
-            "identity": self.identity.to_hex(),
-            "caller": self.caller.to_hex(),
+            "identity": self.identity,
+            "caller": self.caller,
             "agent": self.agent,
             "method": self.method,
             "kind": self.kind,

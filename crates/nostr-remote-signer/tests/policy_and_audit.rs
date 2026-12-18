@@ -237,11 +237,11 @@ fn rotating_caller_keys_does_not_escape_the_global_limit() {
 fn a_saturated_journal_writes_a_gap_instead_of_losing_lines_silently() {
     let path = journal("gap");
     let (sink, receiver) = audit_channel(2);
-    let key = Keys::generate().public_key();
+    let key = Keys::generate().public_key().to_hex();
     let record = || AuditRecord {
         at: unix_now(),
-        identity: key,
-        caller: key,
+        identity: key.clone(),
+        caller: key.clone(),
         agent: None,
         method: "ping".into(),
         kind: None,
