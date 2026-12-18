@@ -31,6 +31,46 @@ Works with any NIP-46 client. Demonstrated against a self-hosted Buzz relay.
    custodied key, and writes one journal line. It never writes the content.
 4. The agent publishes the signed event wherever it wants.
 
+## Architecture
+
+The vault is a signing core shared by every protocol, with one signing profile per
+protocol. The core knows no protocol; a profile does not know where trust comes from.
+
+```
+┌─ the vault: one process ───────────────────────────────────────────────────┐
+│ ┌──────────────────────────────────┐  ┌──────────────────────────────────┐ │
+│ │ nostr                            │  │ web-bot-auth (in progress)       │ │
+│ │ arrives      NIP-46, via a relay │  │ arrives      local API           │ │
+│ │ key type     secp256k1 (Schnorr) │  │ key type     ed25519             │ │
+│ │ signs        Nostr events        │  │ signs        HTTP requests       │ │
+│ │ policy       methods, kinds      │  │ policy       domains             │ │
+│ └─────────────────┬────────────────┘  └─────────────────┬────────────────┘ │
+│                   │  a profile opens only its own keys  │                  │
+│ ┌─────────────────▼─────────────────────────────────────▼────────────────┐ │
+│ │ core: the same for every profile                                       │ │
+│ │ agents       one token and one key per agent, revoked on SIGHUP        │ │
+│ │ rate limits  token buckets, checked before anything else               │ │
+│ │ journal      one line per decision, metadata only                      │ │
+│ │ sealed keys  envelope encryption; profile and key type authenticated   │ │
+│ └────────────────────────────────────┬───────────────────────────────────┘ │
+│ ┌────────────────────────────────────▼───────────────────────────────────┐ │
+│ │ root of trust                                                          │ │
+│ │ a passphrase, AWS KMS, or AWS KMS attested from a Nitro Enclave        │ │
+│ └────────────────────────────────────────────────────────────────────────┘ │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+- A **key type** is a signature algorithm: `secp256k1` (Schnorr, BIP-340) or `ed25519`.
+- A **signing profile** is one protocol: how requests arrive, what gets signed, and what
+  the policy can allow. Nostr is the first profile; Web Bot Auth (HTTP message
+  signatures, RFC 9421) is in progress.
+- **A key belongs to one profile.** A sealed key names its profile and its key type, and
+  both are authenticated together with the key: change the label, and the key no longer
+  opens. A profile opens only the keys sealed for it, so a Nostr key can never sign an
+  HTTP request, nor the reverse.
+- Whatever the profile, a request goes through the same checks in the same order (rate
+  limit, credential, policy) and leaves one journal line.
+
 ## What it does
 
 | | |
