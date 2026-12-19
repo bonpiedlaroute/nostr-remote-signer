@@ -14,6 +14,7 @@ use std::io::{BufRead, Write};
 
 use anyhow::{Context, Result};
 use nostr::prelude::*;
+use nostr_remote_signer::profiles;
 use nostr_remote_signer::sealed::SealedKey;
 use nostr_remote_signer::unwrap::{self, passphrase::PassphraseUnwrapper};
 use zeroize::Zeroizing;
@@ -30,7 +31,8 @@ async fn main() -> Result<()> {
     let keys = match from {
         Some(from) => {
             let sealed = SealedKey::read(&from)?;
-            Keys::new(sealed.open(&PassphraseUnwrapper::from_env()?).await?)
+            let passphrase = PassphraseUnwrapper::from_env()?;
+            Keys::new(profiles::nostr::keys::open(&sealed, &passphrase).await?)
         }
         None => {
             eprint!("secret key (nsec or hex), then Enter: ");
@@ -40,7 +42,7 @@ async fn main() -> Result<()> {
             Keys::parse(line.trim()).context("not a valid secret key")?
         }
     };
-    let sealed = SealedKey::seal(keys.secret_key(), unwrapper.as_ref()).await?;
+    let sealed = profiles::nostr::keys::seal(keys.secret_key(), unwrapper.as_ref()).await?;
 
     std::fs::write(&out, serde_json::to_string_pretty(&sealed)?)
         .with_context(|| format!("cannot write {out}"))?;

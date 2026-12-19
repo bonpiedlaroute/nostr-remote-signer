@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use nostr::key::Keys;
 use nostr::prelude::ToBech32;
 use nostr_remote_signer::hardening;
+use nostr_remote_signer::profiles;
 use nostr_remote_signer::sealed::SealedKey;
 use nostr_remote_signer::unwrap::passphrase::PassphraseUnwrapper;
 
@@ -36,7 +37,7 @@ async fn main() -> Result<()> {
     println!("sealed: {sealed:?}");
     tracing::trace!(?sealed, "sealed key parsed");
 
-    let secret = sealed.open(&unwrapper).await?;
+    let secret = profiles::nostr::keys::open(&sealed, &unwrapper).await?;
     let keys = Keys::new(secret);
 
     // The three shapes most likely to leak: Debug on the key pair, Debug on the secret

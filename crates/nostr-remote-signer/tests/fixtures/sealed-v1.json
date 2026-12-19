@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "kek": "passphrase",
+  "wrapped_dek": "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IHNjcnlwdCBwaUVmSmU1SCtHMnNQMDUwbEpJSVFnIDE0ClBxREppR0dEamhkaGlBZ0cwVkpRUmphVTk4Tk9SRHBwZUF0NFEzUHpyTHcKLS0tIHpqNUgyMlE0L1hOa0NjRExYUDg2QnJYQWJrUVBDYW5YSkRNdlZ5eVRzZzAKa84MUBQ4OYUiUZFICtJ+/OZU+vOpVEWnAUgJ19RGlzi/qVUd3s43+iUHdZinMTEqgVbl3YJ8MoWpz+r39UDgjA==",
+  "nonce": "4vDjQHHgVAPizthq0fQvVOqTgaBoIWUm",
+  "ciphertext": "FfZAi2S/FH11mW43BNPVLXXff15fAi9OpeyhmioSZ2A9el4YOt3KW7gO+TIyvDNx"
+}

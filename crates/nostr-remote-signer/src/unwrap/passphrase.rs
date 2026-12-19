@@ -79,3 +79,11 @@ impl KeyUnwrapper for PassphraseUnwrapper {
         "passphrase"
     }
 }
+
+/// The unit tests' root of trust. Built without the environment, which tests share.
+#[cfg(test)]
+pub(crate) fn test_unwrapper() -> PassphraseUnwrapper {
+    PassphraseUnwrapper {
+        passphrase: SecretString::from("correct horse battery staple".to_owned()),
+    }
+}

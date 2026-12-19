@@ -13,7 +13,7 @@ use nostr_remote_signer::actions::{Gate, PolicyActions};
 use nostr_remote_signer::audit_log::audit_channel;
 use nostr_remote_signer::policy::Policy;
 use nostr_remote_signer::sealed::SealedKey;
-use nostr_remote_signer::{env_or, hardening, unwrap};
+use nostr_remote_signer::{env_or, hardening, profiles, unwrap};
 use nostr_remote_signer_core::KeyUnwrapper;
 use serde::Deserialize;
 use tokio::signal::unix::{SignalKind, signal};
@@ -39,7 +39,9 @@ struct IdentityFiles {
 async fn load_sealed(path: &str, unwrapper: &dyn KeyUnwrapper) -> Result<Keys> {
     let sealed = SealedKey::read(path)?;
     tracing::info!(kek = %sealed.kek, path = %path, "opening sealed key");
-    Ok(Keys::new(sealed.open(unwrapper).await?))
+    Ok(Keys::new(
+        profiles::nostr::keys::open(&sealed, unwrapper).await?,
+    ))
 }
 
 async fn load_identities(

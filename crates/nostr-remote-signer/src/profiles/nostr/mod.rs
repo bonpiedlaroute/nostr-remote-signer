@@ -1,0 +1,3 @@
+//! The Nostr profile: events signed with secp256k1 keys, requested over NIP-46.
+
+pub mod keys;

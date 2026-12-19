@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use nostr_connect::prelude::*;
 use nostr_remote_signer::access::token_hash;
+use nostr_remote_signer::profiles;
 use nostr_remote_signer::rate::RateConfig;
 use nostr_remote_signer::relay::BunkerOnly;
-use nostr_remote_signer::sealed::SealedKey;
 use nostr_remote_signer::unwrap::passphrase::{PASSPHRASE_ENV, PassphraseUnwrapper};
 use nostr_sdk::prelude::LocalRelay;
 use serde_json::{Value, json};
@@ -247,7 +247,9 @@ fn write_agents(dir: &Path, identity: PublicKey, agents: &[(&str, &str)]) {
 /// A fresh key, sealed at `path`. Only its public half ever leaves this function.
 async fn seal(path: &Path, unwrapper: &PassphraseUnwrapper) -> PublicKey {
     let keys = Keys::generate();
-    let sealed = SealedKey::seal(keys.secret_key(), unwrapper).await.unwrap();
+    let sealed = profiles::nostr::keys::seal(keys.secret_key(), unwrapper)
+        .await
+        .unwrap();
     fs::write(path, serde_json::to_string(&sealed).unwrap()).unwrap();
     keys.public_key()
 }

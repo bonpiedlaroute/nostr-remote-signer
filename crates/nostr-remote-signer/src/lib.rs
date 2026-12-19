@@ -10,6 +10,7 @@ pub mod audit_log;
 pub mod cbor;
 pub mod hardening;
 pub mod policy;
+pub mod profiles;
 pub mod rate;
 pub mod relay;
 pub mod sealed;

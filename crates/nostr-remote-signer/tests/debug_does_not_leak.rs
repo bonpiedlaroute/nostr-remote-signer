@@ -42,7 +42,7 @@ fn keys_debug_still_identifies_the_identity() {
 
 #[tokio::test]
 async fn sealed_key_debug_does_not_leak() {
-    use nostr_remote_signer::sealed::SealedKey;
+    use nostr_remote_signer::profiles::nostr::keys::seal;
     use nostr_remote_signer::unwrap::passphrase::{PASSPHRASE_ENV, PassphraseUnwrapper};
 
     // SAFETY: single-threaded test; the value is identical for every test in this file.
@@ -50,9 +50,7 @@ async fn sealed_key_debug_does_not_leak() {
     let unwrapper = PassphraseUnwrapper::from_env().unwrap();
 
     let keys = Keys::generate();
-    let sealed = SealedKey::seal(keys.secret_key(), &unwrapper)
-        .await
-        .unwrap();
+    let sealed = seal(keys.secret_key(), &unwrapper).await.unwrap();
 
     assert_clean("SealedKey", &format!("{sealed:?}"), &keys);
     assert_clean("PassphraseUnwrapper", &format!("{unwrapper:?}"), &keys);

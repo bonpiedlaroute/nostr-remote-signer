@@ -5,7 +5,7 @@ use std::process::Command;
 
 use nostr::key::Keys;
 use nostr::prelude::ToBech32;
-use nostr_remote_signer::sealed::SealedKey;
+use nostr_remote_signer::profiles::nostr::keys::seal;
 use nostr_remote_signer::unwrap::passphrase::{PASSPHRASE_ENV, PassphraseUnwrapper};
 
 const PASSPHRASE: &str = "correct horse battery staple";
@@ -17,9 +17,7 @@ async fn no_secret_reaches_the_process_output() {
     let unwrapper = PassphraseUnwrapper::from_env().unwrap();
 
     let keys = Keys::generate();
-    let sealed = SealedKey::seal(keys.secret_key(), &unwrapper)
-        .await
-        .unwrap();
+    let sealed = seal(keys.secret_key(), &unwrapper).await.unwrap();
 
     let dir = std::env::temp_dir().join(format!("b2-leak-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

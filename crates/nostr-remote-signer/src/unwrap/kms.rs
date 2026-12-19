@@ -154,7 +154,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::sealed::SealedKey;
+    use crate::profiles::nostr::keys::{open, seal};
     use crate::unwrap::fake_kms::{self, Pcr};
 
     const KEY: &str = "arn:aws:kms:eu-west-3:111122223333:key/fake";
@@ -195,8 +195,8 @@ mod tests {
         let enclave = unwrapper(&url, Some(Box::new(FakeAttester(IMAGE))));
 
         let keys = Keys::generate();
-        let sealed = SealedKey::seal(keys.secret_key(), &operator).await.unwrap();
-        let opened = sealed.open(&enclave).await.unwrap();
+        let sealed = seal(keys.secret_key(), &operator).await.unwrap();
+        let opened = open(&sealed, &enclave).await.unwrap();
 
         assert_eq!(opened.secret_bytes(), keys.secret_key().secret_bytes());
         assert_eq!((sealed.kek.as_str(), enclave.name()), ("aws-kms", "nitro"));
@@ -208,14 +208,14 @@ mod tests {
         let operator = unwrapper(&url, None);
         let other_image = unwrapper(&url, Some(Box::new(FakeAttester([8; 48]))));
 
-        let sealed = SealedKey::seal(Keys::generate().secret_key(), &operator)
+        let sealed = seal(Keys::generate().secret_key(), &operator)
             .await
             .unwrap();
         for (caller, why) in [
             (&operator, "no attestation document"),
             (&other_image, "the key policy admits PCR0 0707"),
         ] {
-            let err = format!("{:#}", sealed.open(caller).await.unwrap_err());
+            let err = format!("{:#}", open(&sealed, caller).await.unwrap_err());
             assert!(
                 err.contains("AccessDeniedException") && err.contains(why),
                 "{err}"
