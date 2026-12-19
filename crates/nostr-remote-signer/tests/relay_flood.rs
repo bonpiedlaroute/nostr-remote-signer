@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use nostr_remote_signer::profiles::nostr::relay::BunkerOnly;
 use nostr_remote_signer::rate::RateConfig;
-use nostr_remote_signer::relay::BunkerOnly;
 use nostr_sdk::prelude::*;
 
 const FLOOD: usize = 50;

@@ -10,8 +10,8 @@ use std::net::SocketAddr;
 
 use anyhow::{Context, Result};
 use nostr_remote_signer::env_or;
+use nostr_remote_signer::profiles::nostr::relay::BunkerOnly;
 use nostr_remote_signer::rate::RateConfig;
-use nostr_remote_signer::relay::BunkerOnly;
 use nostr_sdk::prelude::*;
 
 const PER_IP: RateConfig = RateConfig {

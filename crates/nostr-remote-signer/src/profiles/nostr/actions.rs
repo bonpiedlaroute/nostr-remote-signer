@@ -10,8 +10,8 @@ use nostr_connect::signer::NostrConnectSignerActions;
 use nostr_remote_signer_core::{AuditRecord, AuditSink, Decision, DenyReason, unix_now};
 use tokio::sync::watch;
 
+use super::policy::{Policy, request_kind};
 use crate::access::{Agents, token_hash};
-use crate::policy::{Policy, request_kind};
 use crate::rate::RateLimiter;
 
 /// State shared by every identity.
