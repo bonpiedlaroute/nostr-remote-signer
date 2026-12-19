@@ -1,5 +1,8 @@
 # nostr-remote-signer
 
+> **Renamed to `enclave-remote-signer`.** This is the last release under this name: `0.1.0`
+> with this notice and nothing else. The project continues at <https://github.com/bonpiedlaroute/nostr-remote-signer>.
+
 A NIP-46 remote signer for Nostr agents. The agent host holds no secret key, only a
 revocable credential. The vault holds the keys, applies a default-deny policy, journals
 every decision, and cuts an agent off on its next request when you revoke it.

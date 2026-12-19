@@ -1,5 +1,8 @@
 # nostr-remote-signer-core
 
+> **Renamed to `enclave-remote-signer-core`.** This is the last release under this name:
+> `0.1.0` with this notice and nothing else. The project continues at <https://github.com/bonpiedlaroute/nostr-remote-signer>.
+
 The Apache-2.0 core of [nostr-remote-signer](https://github.com/bonpiedlaroute/nostr-remote-signer),
 a NIP-46 remote signer with key custody, policy and audit.
 
