@@ -1,6 +1,6 @@
 # Threat model
 
-What `nostr-remote-signer` protects, against whom, and what it does not protect.
+What `enclave-remote-signer` protects, against whom, and what it does not protect.
 
 ## What is protected
 

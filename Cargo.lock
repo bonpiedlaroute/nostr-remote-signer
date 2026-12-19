@@ -1017,6 +1017,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "enclave-remote-signer"
+version = "0.2.0"
+dependencies = [
+ "age",
+ "anyhow",
+ "aws-config",
+ "aws-lc-rs",
+ "aws-sdk-kms",
+ "base64",
+ "chacha20poly1305",
+ "enclave-remote-signer-core",
+ "libc",
+ "nostr",
+ "nostr-connect",
+ "nostr-sdk",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "vsock",
+ "zeroize",
+]
+
+[[package]]
+name = "enclave-remote-signer-core"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2100,44 +2138,6 @@ dependencies = [
  "nostr",
  "nostr-database",
  "tokio",
-]
-
-[[package]]
-name = "nostr-remote-signer"
-version = "0.1.0"
-dependencies = [
- "age",
- "anyhow",
- "aws-config",
- "aws-lc-rs",
- "aws-sdk-kms",
- "base64",
- "chacha20poly1305",
- "libc",
- "nostr",
- "nostr-connect",
- "nostr-remote-signer-core",
- "nostr-sdk",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "vsock",
- "zeroize",
-]
-
-[[package]]
-name = "nostr-remote-signer-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.20",
- "tracing",
- "zeroize",
 ]
 
 [[package]]

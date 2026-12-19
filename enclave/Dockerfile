@@ -12,11 +12,11 @@ RUN apk add --no-cache musl-dev ca-certificates
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p nostr-remote-signer --features aws \
+RUN cargo build --release --locked -p enclave-remote-signer --features aws \
       --bin bunkerd --bin enclave-init
 # The parent's tools, for an EC2 parent instance (docker build --target build): not in the
 # enclave image.
-RUN cargo build --release --locked -p nostr-remote-signer \
+RUN cargo build --release --locked -p enclave-remote-signer \
       --bin bunker-relay --bin journal-sink --example sign
 
 FROM scratch

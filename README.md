@@ -1,4 +1,4 @@
-# nostr-remote-signer
+# enclave-remote-signer
 
 A NIP-46 remote signer for Nostr agents. The agent host holds no secret key, only a
 revocable credential. The vault holds the keys, applies a default-deny policy, journals
@@ -278,7 +278,7 @@ What this does not show:
 signer, and it is in production. The comparison below was checked against its source at
 commit `953db4b` (2026-10-08). If anything here is outdated, please open an issue.
 
-| | Keycast | nostr-remote-signer |
+| | Keycast | enclave-remote-signer |
 |---|---|---|
 | Product | Multi-tenant service: web UI, OAuth, teams, HTTP RPC alongside NIP-46 | One daemon for one operator's agents, configured by files |
 | Storage | PostgreSQL | Files |
@@ -322,8 +322,8 @@ This repository is dual-licensed by directory:
 
 | Path | Licence |
 |---|---|
-| `crates/nostr-remote-signer-core/` | Apache-2.0 |
-| `crates/nostr-remote-signer/` (daemon) | AGPL-3.0-or-later |
+| `crates/enclave-remote-signer-core/` | Apache-2.0 |
+| `crates/enclave-remote-signer/` (daemon) | AGPL-3.0-or-later |
 
 The core is Apache-2.0 so it can be integrated anywhere, including in Apache-2.0
 projects. The daemon is AGPL-3.0: running a modified version as a network service
