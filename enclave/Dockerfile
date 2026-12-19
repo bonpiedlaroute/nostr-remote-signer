@@ -13,14 +13,14 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN cargo build --release --locked -p enclave-remote-signer --features aws \
-      --bin bunkerd --bin enclave-init
+      --bin enclave-signerd --bin enclave-init
 # The parent's tools, for an EC2 parent instance (docker build --target build): not in the
 # enclave image.
 RUN cargo build --release --locked -p enclave-remote-signer \
       --bin bunker-relay --bin journal-sink --example sign
 
 FROM scratch
-COPY --from=build /src/target/release/bunkerd /src/target/release/enclave-init /
+COPY --from=build /src/target/release/enclave-signerd /src/target/release/enclave-init /
 # TLS to KMS runs from inside the enclave.
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY enclave/conf/ /etc/bunker/
@@ -39,4 +39,4 @@ ENV BUNKER_IDENTITIES=/etc/bunker/identities.json \
     BUNKER_KMS_KEY_ID=$KMS_KEY_ID \
     AWS_REGION=$AWS_REGION \
     AWS_ENDPOINT_URL_KMS=$KMS_ENDPOINT
-ENTRYPOINT ["/enclave-init", "/bunkerd"]
+ENTRYPOINT ["/enclave-init", "/enclave-signerd"]

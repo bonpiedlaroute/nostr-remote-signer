@@ -5,7 +5,7 @@
 //! the transport relay and KMS to the parent, then runs the given program and exits with
 //! it. Meanwhile, it keeps the program's agents in step with the parent's.
 //!
-//! Usage (the image's ENTRYPOINT): enclave-init /bunkerd
+//! Usage (the image's ENTRYPOINT): enclave-init /enclave-signerd
 
 use std::{fs, io};
 

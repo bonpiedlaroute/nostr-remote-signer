@@ -6,9 +6,9 @@ What `enclave-remote-signer` protects, against whom, and what it does not protec
 
 | Asset | Where it lives |
 |---|---|
-| Custodied secret keys: the identities agents sign as | Sealed on the vault's disk; in clear only in `bunkerd`'s memory |
+| Custodied secret keys: the identities agents sign as | Sealed on the vault's disk; in clear only in `enclave-signerd`'s memory |
 | Transport keys, one per `bunker://` URI | Same |
-| Root of trust: a passphrase, or a KMS key | The passphrase: `bunkerd`'s environment, for the life of the process. A KMS key: in AWS KMS; in an enclave, its policy releases the data keys to the measured image only |
+| Root of trust: a passphrase, or a KMS key | The passphrase: `enclave-signerd`'s environment, for the life of the process. A KMS key: in AWS KMS; in an enclave, its policy releases the data keys to the measured image only |
 | Agent tokens | On each agent host. The vault stores only their SHA-256 |
 | The journal | `audit.log` on the vault host |
 
@@ -84,7 +84,7 @@ kind. Not the content.
 **The passphrase is the weak point.** `age`'s scrypt slows down offline guessing; it does
 not make a weak passphrase strong.
 
-### 5. Root, or the `bunkerd` user, on the vault host at runtime
+### 5. Root, or the `enclave-signerd` user, on the vault host at runtime
 
 **Gets everything.** The secret keys are in clear in the process's memory: Schnorr
 signing (BIP-340) has to happen there, since no commodity KMS or HSM can produce a
@@ -122,7 +122,7 @@ chain. If the journal has to serve as evidence, ship it off the host as it is wr
 - **One live transport key per agent and identity:** two processes sharing one token
   disconnect each other. Use one token per process.
 - **The examples pass the token in `argv`,** where `ps` shows it.
-- **Relay restarts:** `bunkerd` reconnects within 10 to 60 seconds. Requests sent in
+- **Relay restarts:** `enclave-signerd` reconnects within 10 to 60 seconds. Requests sent in
   the meantime are lost, and the agent times out.
 - **`bunker-relay` speaks plain `ws://`.** Agents on other hosts need a TLS reverse proxy
   in front of it.
@@ -131,7 +131,7 @@ chain. If the journal has to serve as evidence, ship it off the host as it is wr
 
 ## What the enclave adds
 
-`bunkerd` can run in an AWS Nitro Enclave: no persistent storage, no shell, no network
+`enclave-signerd` can run in an AWS Nitro Enclave: no persistent storage, no shell, no network
 except a vsock to its parent instance. The data keys are wrapped by a KMS key whose policy
 lets only the enclave decrypt them: KMS checks the enclave's attestation document, signed
 by AWS, against the image measurement pinned in the policy

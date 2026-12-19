@@ -11,7 +11,7 @@ Works with any NIP-46 client. Demonstrated against a self-hosted Buzz relay.
 ## How it works
 
 ```
-  agent host                   bunker-relay                  bunkerd (the vault)
+  agent host                   bunker-relay                  enclave-signerd (the vault)
   no secret key                own process, no keys          sealed keys, policy, journal
  ┌────────────────┐  kind     ┌───────────────────────┐     ┌─────────────────────────────┐
  │ agent          │  24133    │ NIP-46 only           │     │ decrypt                     │
@@ -27,8 +27,8 @@ Works with any NIP-46 client. Demonstrated against a self-hosted Buzz relay.
 
 1. The agent sends encrypted NIP-46 requests to the bunker's transport relay.
 2. `bunker-relay` admits only NIP-46 traffic addressed to this bunker, at a bounded rate.
-3. `bunkerd` checks the agent's credential, the rate limits and the policy, signs with the
-   custodied key, and writes one journal line. It never writes the content.
+3. `enclave-signerd` checks the agent's credential, the rate limits and the policy, signs
+   with the custodied key, and writes one journal line. It never writes the content.
 4. The agent publishes the signed event wherever it wants.
 
 ## Architecture
@@ -75,7 +75,7 @@ protocol. The core knows no protocol; a profile does not know where trust comes 
 
 | | |
 |---|---|
-| **Key custody** | Keys are sealed at rest by envelope encryption: a random data key (XChaCha20-Poly1305) wrapped by a root of trust, unwrapped once per key at boot. `bunkerd` uses a passphrase (`age`, scrypt) by default, or AWS KMS when built with `--features aws`. In an AWS Nitro Enclave, KMS releases the data keys to the measured image only ([proof](#proof-attested-key-release)). |
+| **Key custody** | Keys are sealed at rest by envelope encryption: a random data key (XChaCha20-Poly1305) wrapped by a root of trust, unwrapped once per key at boot. `enclave-signerd` uses a passphrase (`age`, scrypt) by default, or AWS KMS when built with `--features aws`. In an AWS Nitro Enclave, KMS releases the data keys to the measured image only ([proof](#proof-attested-key-release)). |
 | **Memory hygiene** | Core dumps disabled, all memory locked against swap (`mlockall`, Linux only: macOS does not implement it), secrets zeroized on drop, `Debug` output redacted. A test runs the binary and searches its whole output for the key. |
 | **Policy** | Default-deny allowlist of NIP-46 methods and event kinds (`policy.json`). |
 | **Rate limits** | Token buckets per caller and for the whole bunker, checked before anything else. |
@@ -123,12 +123,13 @@ BUNKER_RELAY_SIGNERS='<public key printed for signer.sealed.json>' \
 **Terminal 1: the vault**
 
 ```bash
-cargo run -q --bin bunkerd
+cargo run -q --bin enclave-signerd
 ```
 
-`bunkerd` prints the identity and its `bunker://` URI. Start the relay first: when it
-is missing, `bunkerd` retries every 10 to 60 seconds, and requests sent in the
-meantime are lost.
+`enclave-signerd` prints the identity and its `bunker://` URI. Start the relay first: when
+it is missing, `enclave-signerd` retries every 10 to 60 seconds, and requests sent in the
+meantime are lost. The vault's former name, `bunkerd`, is kept as an alias: the same
+program.
 
 **Terminal 3: an agent**
 
@@ -137,17 +138,17 @@ cd nostr-remote-signer
 
 # A token for the agent, readable by you only. Register its hash, then reload.
 (umask 077; openssl rand -hex 32 | tr -d '\n' > my-agent.token)
-jq -n --arg id '<npub printed by bunkerd>' \
+jq -n --arg id '<npub printed by enclave-signerd>' \
       --arg h "$(openssl dgst -sha256 -r < my-agent.token | cut -d' ' -f1)" \
       '{agents: [{name: "my-agent", identity: $id, token_sha256: $h}]}' > agents.json
-kill -HUP "$(pgrep -x bunkerd)"
+kill -HUP "$(pgrep -x enclave-signerd)"
 
 # Sign remotely: this process never sees the identity's secret key.
-URI='<bunker URI printed by bunkerd>'
+URI='<bunker URI printed by enclave-signerd>'
 cargo run -q --example sign -- "$URI&secret=$(cat my-agent.token)"
 
 # Revoke, and the same command is refused.
-echo '{ "agents": [] }' > agents.json && kill -HUP "$(pgrep -x bunkerd)"
+echo '{ "agents": [] }' > agents.json && kill -HUP "$(pgrep -x enclave-signerd)"
 cargo run -q --example sign -- "$URI&secret=$(cat my-agent.token)"   # Error: Rejected
 
 jq -c . audit.log
@@ -155,8 +156,8 @@ jq -c . audit.log
 
 ## Configuration
 
-`bunkerd` reads environment variables and three files. Every file is local to the
-operator and ignored by git; the repository ships `*.example.json` templates.
+`enclave-signerd` reads environment variables and three files. Every file is local to
+the operator and ignored by git; the repository ships `*.example.json` templates.
 
 | Variable | Default | |
 |---|---|---|

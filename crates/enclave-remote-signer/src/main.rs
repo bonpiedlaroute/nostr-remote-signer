@@ -72,12 +72,18 @@ async fn load_identities(
     Ok(identities)
 }
 
+/// Public for the `bunkerd` alias, which runs this file under the vault's former name.
 #[tokio::main]
-async fn main() -> Result<()> {
+pub async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                "bunkerd=info,enclave_remote_signer=info,nostr_connect=info,nostr_sdk=warn".into()
+                // The binary's own name: `enclave_signerd`, or `bunkerd` for the alias.
+                concat!(
+                    env!("CARGO_CRATE_NAME"),
+                    "=info,enclave_remote_signer=info,nostr_connect=info,nostr_sdk=warn"
+                )
+                .into()
             }),
         )
         .init();

@@ -3,7 +3,7 @@
 //! Usage:
 //!   BUNKER_RELAY_SIGNERS=<hex>,<hex> cargo run -p enclave-remote-signer --bin bunker-relay
 //!
-//! The signer keys are the ones in the bunker:// URIs; bunkerd prints the list.
+//! The signer keys are the ones in the bunker:// URIs; enclave-signerd prints the list.
 
 use std::collections::HashSet;
 use std::net::SocketAddr;

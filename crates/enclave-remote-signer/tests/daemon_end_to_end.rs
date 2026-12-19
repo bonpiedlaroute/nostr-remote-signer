@@ -1,4 +1,4 @@
-//! The safety net for the Nostr path: the real `bunkerd` binary, a real NIP-46 client, a
+//! The safety net for the Nostr path: the real `enclave-signerd` binary, a real NIP-46 client, a
 //! relay applying the bunker's own admission policy, and the journal as it lands on disk.
 //!
 //! Nothing here calls the vault's code directly: what these tests pin is what an agent
@@ -20,6 +20,10 @@ use enclave_remote_signer::unwrap::passphrase::{PASSPHRASE_ENV, PassphraseUnwrap
 use nostr_connect::prelude::*;
 use nostr_sdk::prelude::LocalRelay;
 use serde_json::{Value, json};
+
+/// The vault, and the name it had before: the same program.
+const VAULT: &str = env!("CARGO_BIN_EXE_enclave-signerd");
+const FORMER_NAME: &str = env!("CARGO_BIN_EXE_bunkerd");
 
 const PASSPHRASE: &str = "correct horse battery staple";
 const BOT_TOKEN: &str = "token-of-bot";
@@ -85,7 +89,7 @@ impl Journal {
     }
 }
 
-/// A running `bunkerd` serving one identity, its relay, and its files in a private directory.
+/// A running `enclave-signerd` serving one identity, its relay, and its files in a private directory.
 struct Vault {
     dir: PathBuf,
     daemon: Child,
@@ -99,6 +103,11 @@ struct Vault {
 impl Vault {
     /// Starts the vault with `bot` as its only agent, and returns once it answers.
     async fn start(test: &str, policy: &str) -> Self {
+        Self::start_binary(VAULT, test, policy).await
+    }
+
+    /// The same, from the binary at `program`.
+    async fn start_binary(program: &str, test: &str, policy: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("e2e-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -128,7 +137,7 @@ impl Vault {
 
         write_agents(&dir, identity, &[("bot", BOT_TOKEN)]);
         let vault = Self {
-            daemon: spawn_daemon(&dir, &relay_url),
+            daemon: spawn_daemon(program, &dir, &relay_url),
             dir,
             _relay: relay,
             relay_url,
@@ -150,7 +159,7 @@ impl Vault {
             match answer {
                 Err(e) if e.kind() == ErrorKind::Rejected => return,
                 _ if Instant::now() < deadline => {}
-                other => panic!("bunkerd never answered: {other:?}"),
+                other => panic!("the vault never answered: {other:?}"),
             }
         }
     }
@@ -174,7 +183,7 @@ impl Vault {
     fn signal(&self, signal: libc::c_int) {
         // SAFETY: kill takes a pid and a signal number, and touches no memory.
         let rc = unsafe { libc::kill(self.daemon.id() as libc::pid_t, signal) };
-        assert_eq!(rc, 0, "cannot signal bunkerd");
+        assert_eq!(rc, 0, "cannot signal the vault");
     }
 
     /// Stops the vault as an operator does, and reads the journal it leaves behind.
@@ -185,10 +194,10 @@ impl Vault {
             if let Some(status) = self.daemon.try_wait().unwrap() {
                 break status;
             }
-            assert!(Instant::now() < deadline, "bunkerd did not stop");
+            assert!(Instant::now() < deadline, "the vault did not stop");
             tokio::time::sleep(POLL).await;
         };
-        assert!(status.success(), "bunkerd exited with {status}");
+        assert!(status.success(), "the vault exited with {status}");
 
         let raw = fs::read_to_string(self.dir.join("audit.log")).unwrap();
         let lines = raw
@@ -205,15 +214,15 @@ impl Drop for Vault {
         let _ = self.daemon.wait();
         if std::thread::panicking() {
             let output = fs::read_to_string(self.dir.join("daemon.log")).unwrap_or_default();
-            eprintln!("--- bunkerd output ---\n{output}");
+            eprintln!("--- vault output ---\n{output}");
         }
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
-fn spawn_daemon(dir: &Path, relay_url: &RelayUrl) -> Child {
+fn spawn_daemon(program: &str, dir: &Path, relay_url: &RelayUrl) -> Child {
     let output = File::create(dir.join("daemon.log")).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_bunkerd"))
+    Command::new(program)
         .env("BUNKER_ROOT_OF_TRUST", "passphrase")
         .env(PASSPHRASE_ENV, PASSPHRASE)
         .env("BUNKER_IDENTITIES", dir.join("identities.json"))
@@ -225,7 +234,7 @@ fn spawn_daemon(dir: &Path, relay_url: &RelayUrl) -> Child {
         .stdout(output.try_clone().unwrap())
         .stderr(output)
         .spawn()
-        .expect("bunkerd must start")
+        .expect("the vault must start")
 }
 
 /// What the operator edits before sending SIGHUP: `(name, token)` for each agent.
@@ -288,6 +297,21 @@ async fn an_agent_gets_an_event_signed_by_a_key_it_never_holds() {
     // Metadata only: neither what was signed nor the credential that allowed it.
     assert!(!journal.raw.contains(CONTENT), "{}", journal.raw);
     assert!(!journal.raw.contains(BOT_TOKEN), "{}", journal.raw);
+}
+
+#[tokio::test]
+async fn the_former_name_bunkerd_still_serves() {
+    let mut vault = Vault::start_binary(FORMER_NAME, "alias", &policy(20)).await;
+    let (caller, agent) = vault.agent(Some(BOT_TOKEN));
+
+    assert_eq!(agent.get_public_key_async().await.unwrap(), vault.identity);
+    agent.shutdown().await;
+
+    let journal = vault.stop().await;
+    assert_eq!(
+        journal.decisions_for(caller),
+        ["connect: approved", "get_public_key: approved"]
+    );
 }
 
 #[tokio::test]

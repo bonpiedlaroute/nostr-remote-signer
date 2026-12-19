@@ -75,7 +75,7 @@ impl Agents {
     }
 }
 
-/// Where `bunkerd` reads the agents, and where `enclave-init` writes them.
+/// Where `enclave-signerd` reads the agents, and where `enclave-init` writes them.
 pub fn agents_path() -> String {
     crate::env_or("BUNKER_AGENTS", "agents.json")
 }
