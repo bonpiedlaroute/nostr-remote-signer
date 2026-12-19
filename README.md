@@ -71,6 +71,40 @@ protocol. The core knows no protocol; a profile does not know where trust comes 
 - Whatever the profile, a request goes through the same checks in the same order (rate
   limit, credential, policy) and leaves one journal line.
 
+### Web Bot Auth (in progress)
+
+A website can ask automated clients to prove who they are by signing their requests
+(HTTP message signatures, RFC 9421, as profiled by the IETF draft
+`draft-ietf-webbotauth-httpsig-protocol-01`). The agent asks the vault for that signature
+over a local socket, not over Nostr:
+
+```
+  agent host                 enclave-signerd (the vault)       key directory
+  no signing key             one Ed25519 key per agent         own process, no keys
+ ┌────────────────┐  Unix   ┌─────────────────────────────┐   ┌─────────────────────┐
+ │ agent          │  socket │ credential → rate → policy  │   │ public keys only,   │
+ │  token         │────────►│ → build what gets signed    │──►│ as a JWK Set served │
+ │  method + URL  │         │ → sign (Ed25519, in memory) │   │ over HTTPS          │
+ │                │◄────────│ → one journal line          │   │                     │
+ └───────┬────────┘  three  └─────────────────────────────┘   └──────────▲──────────┘
+         │           headers                                             │
+         │ sends its request with the three headers                      │ fetches the keys
+         ▼                                                               │ and verifies
+   any website ──────────────────────────────────────────────────────────┘
+```
+
+1. The agent sends the vault its token and the method and URL of the request it is about
+   to make. It sends no hash: the vault builds the bytes it signs from that request.
+2. The vault checks the token, the rate limits and the policy (is this domain allowed for
+   this agent?), signs with the agent's key, and writes one journal line. The line names
+   the agent and the domain, never the path or the query.
+3. The agent adds the three headers the vault returns (`Signature`, `Signature-Input`,
+   `Signature-Agent`) and sends its request.
+4. The website fetches the agent's public keys at the URL in `Signature-Agent` and
+   verifies the signature. The key directory holds public keys only: the vault produces
+   the document, another process serves it. A key is rotated by publishing the new one
+   beside the old one, then dropping the old one.
+
 ## What it does
 
 | | |
