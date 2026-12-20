@@ -8,6 +8,7 @@ use std::hash::Hash;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use anyhow::{Result, bail};
 use serde::Deserialize;
 
 /// Upper bound on tracked keys. Beyond it, idle keys are forgotten; if none are idle, new
@@ -20,6 +21,18 @@ const MAX_TRACKED: usize = 10_000;
 pub struct RateConfig {
     pub burst: u32,
     pub per_second: f64,
+}
+
+impl RateConfig {
+    /// `name` is where the rate sits in its file, for the error. NaN and infinity are both
+    /// rejected: an infinite rate is a disabled limit, and NaN would make every comparison
+    /// in the token bucket false.
+    pub fn validate(self, name: &str) -> Result<()> {
+        if self.burst == 0 || !self.per_second.is_finite() || self.per_second <= 0.0 {
+            bail!("{name}: burst must be >= 1 and per_second finite and > 0");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -99,6 +112,24 @@ mod tests {
 
     fn limiter(burst: u32, per_second: f64) -> RateLimiter<u32> {
         RateLimiter::new(RateConfig { burst, per_second })
+    }
+
+    #[test]
+    fn rejects_non_finite_rates() {
+        // JSON cannot carry NaN or infinity, so test the validation itself: a future config
+        // source (TOML, environment) could reach it with either.
+        for per_second in [f64::INFINITY, f64::NAN, -1.0] {
+            let rate = RateConfig {
+                burst: 1,
+                per_second,
+            };
+            assert!(rate.validate("test").is_err(), "{per_second} accepted");
+        }
+        let rate = RateConfig {
+            burst: 1,
+            per_second: 0.5,
+        };
+        assert!(rate.validate("test").is_ok());
     }
 
     #[test]

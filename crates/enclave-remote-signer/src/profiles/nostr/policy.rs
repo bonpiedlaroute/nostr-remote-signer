@@ -60,8 +60,10 @@ impl Policy {
             bail!("`connect` must be allowed: without it no bunker:// client can ever attach");
         }
 
-        validate_rate("per_caller", file.rate_limit.per_caller)?;
-        validate_rate("global", file.rate_limit.global)?;
+        file.rate_limit
+            .per_caller
+            .validate("rate_limit.per_caller")?;
+        file.rate_limit.global.validate("rate_limit.global")?;
 
         Ok(Self {
             allowed_methods,
@@ -83,15 +85,6 @@ impl Policy {
         }
         Ok(())
     }
-}
-
-/// NaN and infinity are both rejected: an infinite rate is a disabled limit, and NaN would
-/// make every comparison in the token bucket false.
-fn validate_rate(name: &str, rate: RateConfig) -> Result<()> {
-    if rate.burst == 0 || !rate.per_second.is_finite() || rate.per_second <= 0.0 {
-        bail!("rate_limit.{name}: burst must be >= 1 and per_second finite and > 0");
-    }
-    Ok(())
 }
 
 /// The event kind a request asks to sign, if any. Shared by the policy and the journal so
@@ -186,32 +179,6 @@ mod tests {
     fn rejects_a_policy_without_connect() {
         let bad = POLICY.replace("\"connect\", ", "");
         assert!(Policy::from_json(&bad).is_err());
-    }
-
-    #[test]
-    fn rejects_non_finite_rates() {
-        // JSON cannot carry NaN or infinity, so test the validation itself: a future config
-        // source (TOML, environment) could reach it with either.
-        for per_second in [f64::INFINITY, f64::NAN, -1.0] {
-            let rate = RateConfig {
-                burst: 1,
-                per_second,
-            };
-            assert!(
-                validate_rate("test", rate).is_err(),
-                "{per_second} accepted"
-            );
-        }
-        assert!(
-            validate_rate(
-                "test",
-                RateConfig {
-                    burst: 1,
-                    per_second: 0.5
-                }
-            )
-            .is_ok()
-        );
     }
 
     #[test]
