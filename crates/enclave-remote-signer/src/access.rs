@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use enclave_remote_signer_core::Profile;
 use nostr::key::PublicKey;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -19,7 +20,9 @@ struct AgentsFile {
 #[serde(deny_unknown_fields)]
 struct AgentEntry {
     name: String,
-    /// npub or hex.
+    /// Absent: Nostr, as before the field existed.
+    profile: Option<Profile>,
+    /// As the profile names a key: an npub or hex for Nostr, the `keyid` for Web Bot Auth.
     identity: String,
     token_sha256: String,
 }
@@ -29,12 +32,17 @@ struct AgentEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Identity {
     Nostr(PublicKey),
+    /// The `keyid` of the key: its JWK thumbprint.
+    #[cfg(feature = "httpsig")]
+    WebBotAuth(String),
 }
 
 impl fmt::Display for Identity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Nostr(key) => key.fmt(f),
+            #[cfg(feature = "httpsig")]
+            Self::WebBotAuth(keyid) => keyid.fmt(f),
         }
     }
 }
@@ -70,9 +78,17 @@ impl Agents {
             if !names.insert(name.clone()) {
                 bail!("agent `{name}` is listed twice");
             }
-            let identity = PublicKey::parse(&entry.identity)
-                .map(Identity::Nostr)
-                .with_context(|| format!("agent `{name}`: invalid identity"))?;
+            let identity = match entry.profile.unwrap_or(Profile::Nostr) {
+                Profile::Nostr => PublicKey::parse(&entry.identity)
+                    .map(Identity::Nostr)
+                    .with_context(|| format!("agent `{name}`: invalid identity"))?,
+                #[cfg(feature = "httpsig")]
+                Profile::WebBotAuth => Identity::WebBotAuth(entry.identity),
+                #[cfg(not(feature = "httpsig"))]
+                Profile::WebBotAuth => {
+                    bail!("agent `{name}`: this build has no Web Bot Auth profile")
+                }
+            };
             if !served.contains(&identity) {
                 bail!("agent `{name}`: identity {identity} is not served by this bunker");
             }
@@ -171,6 +187,62 @@ mod tests {
 
         let agents = Agents::from_json(&raw, &served).unwrap();
         assert!(agents.get(&token_hash("t0ken")).is_some());
+    }
+
+    /// One agent, acting in `profile` for `identity`.
+    fn in_profile(profile: &str, identity: &str) -> String {
+        serde_json::json!({ "agents": [{
+            "name": "bot",
+            "profile": profile,
+            "identity": identity,
+            "token_sha256": token_hash("t0ken"),
+        }]})
+        .to_string()
+    }
+
+    #[test]
+    fn an_agent_without_a_profile_is_a_nostr_one() {
+        let (identity, served) = served();
+        let unnamed = Agents::from_json(&file(&identity, &[("bot", "t0ken")]), &served).unwrap();
+        let named = Agents::from_json(&in_profile("nostr", &identity.to_hex()), &served).unwrap();
+        assert_eq!(
+            unnamed.get(&token_hash("t0ken")),
+            named.get(&token_hash("t0ken"))
+        );
+    }
+
+    #[test]
+    fn rejects_a_profile_nobody_knows() {
+        let (identity, served) = served();
+        assert!(Agents::from_json(&in_profile("ssh", &identity.to_hex()), &served).is_err());
+    }
+
+    #[cfg(feature = "httpsig")]
+    #[test]
+    fn a_web_bot_auth_agent_acts_for_a_keyid() {
+        const KEYID: &str = "poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";
+        let (nostr_identity, mut served) = served();
+        served.insert(Identity::WebBotAuth(KEYID.to_string()));
+
+        let agents = Agents::from_json(&in_profile("web-bot-auth", KEYID), &served).unwrap();
+        let agent = agents.get(&token_hash("t0ken")).unwrap();
+        assert_eq!(agent.identity, Identity::WebBotAuth(KEYID.to_string()));
+
+        // A key the vault does not hold, and a key of another profile.
+        for identity in ["another-keyid", &nostr_identity.to_hex()] {
+            let raw = in_profile("web-bot-auth", identity);
+            assert!(Agents::from_json(&raw, &served).is_err(), "{identity}");
+        }
+        // And the reverse: a `keyid` does not name a Nostr identity.
+        assert!(Agents::from_json(&in_profile("nostr", KEYID), &served).is_err());
+    }
+
+    #[cfg(not(feature = "httpsig"))]
+    #[test]
+    fn a_web_bot_auth_agent_needs_a_build_with_that_profile() {
+        let (identity, served) = served();
+        let raw = in_profile("web-bot-auth", &identity.to_hex());
+        assert!(Agents::from_json(&raw, &served).is_err());
     }
 
     #[test]

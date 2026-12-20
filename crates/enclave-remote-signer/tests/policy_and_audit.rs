@@ -378,6 +378,34 @@ fn an_agent_cannot_act_for_another_identity() {
     assert_eq!(lines[2]["reason"], "unauthorized");
 }
 
+/// A credential is for one profile: the token of an agent that signs HTTP requests opens
+/// no Nostr session.
+#[cfg(feature = "httpsig")]
+#[test]
+fn a_web_bot_auth_agent_cannot_act_over_nostr() {
+    const KEYID: &str = "poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";
+    const CRAWLER_TOKEN: &str = "token-of-crawler";
+
+    let (_, _, lines) = with_journal("profile", POLICY, |b| {
+        let raw = serde_json::json!({ "agents": [{
+            "name": "crawler",
+            "profile": "web-bot-auth",
+            "identity": KEYID,
+            "token_sha256": token_hash(CRAWLER_TOKEN),
+        }]})
+        .to_string();
+        let served = HashSet::from([Identity::WebBotAuth(KEYID.to_string())]);
+        b.agents
+            .send_replace(Arc::new(Agents::from_json(&raw, &served).unwrap()));
+
+        let caller = Keys::generate().public_key();
+        assert!(!b.alice.approve(&caller, &connect(Some(CRAWLER_TOKEN))));
+    });
+
+    assert_eq!(lines[0]["reason"], "unauthorized");
+    assert_eq!(lines[0]["agent"], "crawler");
+}
+
 #[test]
 fn a_new_connect_replaces_the_previous_transport_key() {
     let (_, _, lines) = with_journal("replace", POLICY, |b| {
