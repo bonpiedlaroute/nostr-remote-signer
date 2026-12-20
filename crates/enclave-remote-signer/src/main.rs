@@ -7,13 +7,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use enclave_remote_signer::access::{self, Agents};
+use enclave_remote_signer::access::{self, Agents, Identity};
 use enclave_remote_signer::audit_log::audit_channel;
 use enclave_remote_signer::profiles::nostr::actions::Gate;
 use enclave_remote_signer::profiles::nostr::policy::Policy;
 use enclave_remote_signer::profiles::nostr::{identities, serve};
 use enclave_remote_signer::{env_or, hardening, unwrap};
-use nostr::key::PublicKey;
 use nostr::nips::nip19::ToBech32;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -52,7 +51,10 @@ pub async fn main() -> Result<()> {
     let relay = env_or("BUNKER_RELAY", DEFAULT_RELAY);
     let identities_path = env_or("BUNKER_IDENTITIES", "identities.json");
     let identities = identities::load(&identities_path, unwrapper.as_ref()).await?;
-    let served: HashSet<PublicKey> = identities.iter().map(|k| k.user.public_key()).collect();
+    let served: HashSet<Identity> = identities
+        .iter()
+        .map(|k| Identity::Nostr(k.user.public_key()))
+        .collect();
 
     // Default-deny policy. No policy file, no daemon: refusing to start beats approving
     // everything by accident.

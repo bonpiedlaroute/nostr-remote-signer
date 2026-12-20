@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use enclave_remote_signer::access::{Agents, token_hash};
+use enclave_remote_signer::access::{Agents, Identity, token_hash};
 use enclave_remote_signer::audit_log::{ChannelAuditSink, audit_channel};
 use enclave_remote_signer::profiles::nostr::actions::{Gate, PolicyActions};
 use enclave_remote_signer::profiles::nostr::policy::Policy;
@@ -86,7 +86,7 @@ impl Bunker {
             })
             .collect();
         let raw = serde_json::json!({ "agents": agents }).to_string();
-        let served = HashSet::from([self.alice_key, self.bob_key]);
+        let served = HashSet::from([self.alice_key, self.bob_key].map(Identity::Nostr));
         self.agents
             .send_replace(Arc::new(Agents::from_json(&raw, &served).unwrap()));
     }

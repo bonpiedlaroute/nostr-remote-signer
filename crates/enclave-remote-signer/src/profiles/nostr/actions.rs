@@ -11,7 +11,7 @@ use nostr_connect::signer::NostrConnectSignerActions;
 use tokio::sync::watch;
 
 use super::policy::{Policy, request_kind};
-use crate::access::{Agents, token_hash};
+use crate::access::{Agent, Agents, Identity, token_hash};
 use crate::rate::RateLimiter;
 
 /// State shared by every identity.
@@ -99,6 +99,11 @@ impl<S: AuditSink> PolicyActions<S> {
         (agent, Decision::Approved)
     }
 
+    /// Whether `agent` acts for the identity served here.
+    fn serves(&self, agent: &Agent) -> bool {
+        agent.identity == Identity::Nostr(self.identity)
+    }
+
     fn authenticate(
         &self,
         agents: &Agents,
@@ -111,7 +116,7 @@ impl<S: AuditSink> PolicyActions<S> {
                     return Err((None, DenyReason::Unauthorized));
                 };
                 match agents.get(&hash) {
-                    Some(a) if a.identity == self.identity => Ok(Session {
+                    Some(a) if self.serves(a) => Ok(Session {
                         token_hash: hash,
                         agent: a.name.clone(),
                     }),
@@ -123,7 +128,7 @@ impl<S: AuditSink> PolicyActions<S> {
             _ => match session {
                 None => Err((None, DenyReason::Unauthorized)),
                 Some(s) => match agents.get(&s.token_hash) {
-                    Some(a) if a.identity == self.identity => Ok(s.clone()),
+                    Some(a) if self.serves(a) => Ok(s.clone()),
                     _ => Err((Some(s.agent.clone()), DenyReason::Revoked)),
                 },
             },

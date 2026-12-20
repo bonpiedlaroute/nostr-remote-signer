@@ -1,6 +1,7 @@
 //! Agent credentials: who may act, for which identity. Reloaded on SIGHUP.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -23,10 +24,25 @@ struct AgentEntry {
     token_sha256: String,
 }
 
+/// A key the vault holds, as its profile names it. An agent acts for one, so for one
+/// profile: its credential is worth nothing in another.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Identity {
+    Nostr(PublicKey),
+}
+
+impl fmt::Display for Identity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Nostr(key) => key.fmt(f),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
     pub name: String,
-    pub identity: PublicKey,
+    pub identity: Identity,
 }
 
 /// Agents indexed by token hash. Immutable: a reload builds a new one.
@@ -36,7 +52,7 @@ pub struct Agents {
 }
 
 impl Agents {
-    pub fn load(path: impl AsRef<Path>, served: &HashSet<PublicKey>) -> Result<Self> {
+    pub fn load(path: impl AsRef<Path>, served: &HashSet<Identity>) -> Result<Self> {
         let path = path.as_ref();
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read agents at {}", path.display()))?;
@@ -44,7 +60,7 @@ impl Agents {
             .with_context(|| format!("invalid agents at {}", path.display()))
     }
 
-    pub fn from_json(raw: &str, served: &HashSet<PublicKey>) -> Result<Self> {
+    pub fn from_json(raw: &str, served: &HashSet<Identity>) -> Result<Self> {
         let file: AgentsFile = serde_json::from_str(raw)?;
 
         let mut names = HashSet::new();
@@ -55,6 +71,7 @@ impl Agents {
                 bail!("agent `{name}` is listed twice");
             }
             let identity = PublicKey::parse(&entry.identity)
+                .map(Identity::Nostr)
                 .with_context(|| format!("agent `{name}`: invalid identity"))?;
             if !served.contains(&identity) {
                 bail!("agent `{name}`: identity {identity} is not served by this bunker");
@@ -88,7 +105,7 @@ pub fn token_hash(secret: &str) -> String {
 
 /// Fails closed: an invalid file revokes every agent. Keeping the old list would keep
 /// alive an agent that a broken edit meant to revoke.
-pub fn reload(path: impl AsRef<Path>, served: &HashSet<PublicKey>) -> Agents {
+pub fn reload(path: impl AsRef<Path>, served: &HashSet<Identity>) -> Agents {
     match Agents::load(&path, served) {
         Ok(agents) => {
             tracing::info!(path = %path.as_ref().display(), "agents reloaded");
@@ -110,9 +127,9 @@ mod tests {
 
     use super::*;
 
-    fn served() -> (PublicKey, HashSet<PublicKey>) {
+    fn served() -> (PublicKey, HashSet<Identity>) {
         let identity = Keys::generate().public_key();
-        (identity, HashSet::from([identity]))
+        (identity, HashSet::from([Identity::Nostr(identity)]))
     }
 
     fn file(identity: &PublicKey, entries: &[(&str, &str)]) -> String {
@@ -136,7 +153,7 @@ mod tests {
 
         let agent = agents.get(&token_hash("t0ken")).unwrap();
         assert_eq!(agent.name, "bot");
-        assert_eq!(agent.identity, identity);
+        assert_eq!(agent.identity, Identity::Nostr(identity));
         assert!(agents.get(&token_hash("wrong")).is_none());
     }
 
