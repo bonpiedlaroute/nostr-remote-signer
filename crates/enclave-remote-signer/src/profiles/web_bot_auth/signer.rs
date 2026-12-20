@@ -9,7 +9,7 @@ use sfv::{DictionarySerializer, KeyRef, RefBareItem, StringRef};
 use url::Url;
 
 use super::keys::thumbprint;
-use super::signature_base::{Component, SignatureBase, SignatureParams};
+use super::signature_base::{Component, SignatureBase, SignatureParams, authority};
 
 /// The label the three headers share: the vault adds one signature to a request.
 const LABEL: &str = "sig1";
@@ -30,11 +30,7 @@ pub struct SignatureAgent(String);
 
 impl SignatureAgent {
     pub fn parse(url: &str) -> Result<Self> {
-        let parsed = Url::parse(url).with_context(|| format!("not an absolute URL: {url:?}"))?;
-        ensure!(
-            parsed.scheme() == "https" && parsed.has_host(),
-            "a Signature-Agent URL is an https one: {url:?}"
-        );
+        https_url(url).with_context(|| format!("not a Signature-Agent URL: {url:?}"))?;
         StringRef::from_str(url).with_context(|| format!("not printable ASCII: {url:?}"))?;
         Ok(Self(url.to_string()))
     }
@@ -42,6 +38,42 @@ impl SignatureAgent {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The request a signature is asked for: an absolute `https` URL. Never plain `http`: the
+/// three headers would travel in clear, for anyone on the way to replay within their
+/// minute (§6.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    url: Url,
+    authority: String,
+}
+
+impl Target {
+    pub fn parse(url: &str) -> Result<Self> {
+        let url = https_url(url)?;
+        Ok(Self {
+            authority: authority(&url)?,
+            url,
+        })
+    }
+
+    /// The website the request goes to, as the signature names it: the host, and the port
+    /// unless it is 443.
+    pub fn authority(&self) -> &str {
+        &self.authority
+    }
+}
+
+/// An absolute `https` URL. The error does not repeat the URL: the query of a target may
+/// hold a secret, and an error ends up in a log.
+fn https_url(url: &str) -> Result<Url> {
+    let parsed = Url::parse(url).context("not an absolute URL")?;
+    ensure!(
+        parsed.scheme() == "https" && parsed.has_host(),
+        "not an https URL"
+    );
+    Ok(parsed)
 }
 
 /// A nonce for one signature: random, never reused.
@@ -89,14 +121,14 @@ impl AgentSigner {
     pub fn sign(
         &self,
         method: &str,
-        target: &Url,
+        target: &Target,
         created: u64,
         nonce: &str,
     ) -> Result<SignatureHeaders> {
         let components = [
-            Component::authority(target)?,
+            Component::authority(&target.url)?,
             Component::method(method)?,
-            Component::path(target)?,
+            Component::path(&target.url)?,
             Component::dictionary_string("signature-agent", LABEL, self.agent.as_str())?,
         ];
         let params = SignatureParams {
@@ -143,7 +175,7 @@ mod tests {
     }
 
     fn sign(method: &str, target: &str) -> SignatureHeaders {
-        let target = Url::parse(target).unwrap();
+        let target = Target::parse(target).unwrap();
         signer().sign(method, &target, CREATED, NONCE).unwrap()
     }
 
@@ -212,6 +244,34 @@ mod tests {
         ] {
             assert!(SignatureAgent::parse(url).is_err(), "{url:?}");
         }
+    }
+
+    #[test]
+    fn only_an_https_url_is_signed() {
+        for url in [
+            "http://example.com/a",
+            "ftp://example.com/a",
+            "example.com/a",
+            "/a",
+            "https://",
+            "",
+        ] {
+            assert!(Target::parse(url).is_err(), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_target_is_not_repeated_in_the_error() {
+        let error = Target::parse("http://example.com/a?token=s3cret").unwrap_err();
+        assert!(!format!("{error:#}").contains("s3cret"));
+    }
+
+    #[test]
+    fn a_target_names_its_website_as_the_signature_does() {
+        let authority = |url: &str| Target::parse(url).unwrap().authority().to_string();
+        assert_eq!(authority("https://Example.com/a?x=1"), "example.com");
+        assert_eq!(authority("https://example.com:443/"), "example.com");
+        assert_eq!(authority("https://example.com:8443/"), "example.com:8443");
     }
 
     #[test]

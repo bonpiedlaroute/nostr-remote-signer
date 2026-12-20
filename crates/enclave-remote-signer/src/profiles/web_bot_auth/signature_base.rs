@@ -35,12 +35,7 @@ impl Component {
     /// `@authority` (§2.2.3): the host in lowercase, and the port unless it is the
     /// scheme's default.
     pub fn authority(target: &Url) -> Result<Self> {
-        let host = http_host(target)?;
-        let authority = match target.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_string(),
-        };
-        Self::new("@authority", None, &authority)
+        Self::new("@authority", None, &authority(target)?)
     }
 
     /// `@path` (§2.2.6): the path alone, without the query.
@@ -189,6 +184,15 @@ impl SignatureBase {
     pub fn sign(&self, key: &SigningKey) -> [u8; 64] {
         key.sign(self.text.as_bytes()).to_bytes()
     }
+}
+
+/// The value of `@authority` for `target`: what a signature names the website by.
+pub fn authority(target: &Url) -> Result<String> {
+    let host = http_host(target)?;
+    Ok(match target.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    })
 }
 
 /// The host of an `http` or `https` target: no other scheme has the authority and the

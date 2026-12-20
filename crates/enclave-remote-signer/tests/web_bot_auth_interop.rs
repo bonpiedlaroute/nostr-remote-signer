@@ -12,10 +12,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use ed25519_dalek::SigningKey;
 use enclave_remote_signer::profiles::web_bot_auth::keys;
 use enclave_remote_signer::profiles::web_bot_auth::signer::{
-    AgentSigner, SignatureAgent, SignatureHeaders, fresh_nonce,
+    AgentSigner, SignatureAgent, SignatureHeaders, Target, fresh_nonce,
 };
 use enclave_remote_signer_core::unix_now;
-use url::Url;
 use web_bot_auth::components::{
     CoveredComponent, DerivedComponent, HTTPField, HTTPFieldParameters,
 };
@@ -85,7 +84,7 @@ fn signer(key: SigningKey) -> AgentSigner {
 }
 
 fn sign(signer: &AgentSigner, created: u64) -> SignatureHeaders {
-    let target = Url::parse(TARGET).unwrap();
+    let target = Target::parse(TARGET).unwrap();
     signer
         .sign(METHOD, &target, created, &fresh_nonce().unwrap())
         .unwrap()
