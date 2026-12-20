@@ -6,16 +6,15 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use enclave_remote_signer::access::{self, Agents};
 use enclave_remote_signer::audit_log::audit_channel;
-use enclave_remote_signer::profiles::nostr::actions::{Gate, PolicyActions};
+use enclave_remote_signer::profiles::nostr::actions::Gate;
 use enclave_remote_signer::profiles::nostr::policy::Policy;
-use enclave_remote_signer::sealed::SealedKey;
-use enclave_remote_signer::{env_or, hardening, profiles, unwrap};
-use enclave_remote_signer_core::KeyUnwrapper;
-use nostr_connect::prelude::*;
-use serde::Deserialize;
+use enclave_remote_signer::profiles::nostr::{identities, serve};
+use enclave_remote_signer::{env_or, hardening, unwrap};
+use nostr::key::PublicKey;
+use nostr::nips::nip19::ToBech32;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -26,51 +25,6 @@ const DEFAULT_RELAY: &str = "ws://127.0.0.1:7777";
 /// Pending journal records before the writer is considered behind. Losses beyond that are
 /// counted and written as an `audit_gap` line, never silently dropped.
 const AUDIT_QUEUE: usize = 1024;
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct IdentityFiles {
-    /// Transport key, the one in the bunker:// URI.
-    signer: String,
-    /// Custodied key, the one that signs.
-    user: String,
-}
-
-async fn load_sealed(path: &str, unwrapper: &dyn KeyUnwrapper) -> Result<Keys> {
-    let sealed = SealedKey::read(path)?;
-    tracing::info!(kek = %sealed.kek, path = %path, "opening sealed key");
-    Ok(Keys::new(
-        profiles::nostr::keys::open(&sealed, unwrapper).await?,
-    ))
-}
-
-async fn load_identities(
-    path: &str,
-    unwrapper: &dyn KeyUnwrapper,
-) -> Result<Vec<NostrConnectKeys>> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("cannot read identities at {path}"))?;
-    let files: Vec<IdentityFiles> =
-        serde_json::from_str(&raw).with_context(|| format!("invalid identities at {path}"))?;
-    if files.is_empty() {
-        bail!("{path} lists no identity");
-    }
-
-    let mut seen = HashSet::new();
-    let mut identities = Vec::with_capacity(files.len());
-    for f in files {
-        let keys = NostrConnectKeys::new(
-            load_sealed(&f.signer, unwrapper).await?,
-            load_sealed(&f.user, unwrapper).await?,
-        );
-        // Two serve loops on one transport key would both answer.
-        if !seen.insert(keys.signer.public_key()) || !seen.insert(keys.user.public_key()) {
-            bail!("{path}: a key is used twice ({} / {})", f.signer, f.user);
-        }
-        identities.push(keys);
-    }
-    Ok(identities)
-}
 
 /// Public for the `bunkerd` alias, which runs this file under the vault's former name.
 #[tokio::main]
@@ -97,7 +51,7 @@ pub async fn main() -> Result<()> {
 
     let relay = env_or("BUNKER_RELAY", DEFAULT_RELAY);
     let identities_path = env_or("BUNKER_IDENTITIES", "identities.json");
-    let identities = load_identities(&identities_path, unwrapper.as_ref()).await?;
+    let identities = identities::load(&identities_path, unwrapper.as_ref()).await?;
     let served: HashSet<PublicKey> = identities.iter().map(|k| k.user.public_key()).collect();
 
     // Default-deny policy. No policy file, no daemon: refusing to start beats approving
@@ -142,18 +96,12 @@ pub async fn main() -> Result<()> {
     );
     println!("audit log                        : {audit_path}\n");
 
-    let gate = Arc::new(Gate::new(policy, agents_rx, audit));
     let mut serving = JoinSet::new();
-    for keys in identities {
-        let user = keys.user.public_key();
-        let actions = PolicyActions::new(Arc::clone(&gate), user);
-        let signer = NostrConnectRemoteSigner::new(keys, [relay.as_str()], None, None)?;
-        println!("identity   : {}", user.to_bech32()?);
-        println!("bunker URI : {}\n", signer.bunker_uri());
-        serving.spawn(async move { signer.serve(actions).await });
+    let gate = Gate::new(policy, agents_rx, audit);
+    for bunker in serve::spawn(&mut serving, identities, &relay, gate)? {
+        println!("identity   : {}", bunker.identity.to_bech32()?);
+        println!("bunker URI : {}\n", bunker.uri);
     }
-    // Only the serve loops may hold the journal sender, so stopping them closes it.
-    drop(gate);
 
     tokio::spawn(async move {
         while hangup.recv().await.is_some() {
