@@ -1,0 +1,223 @@
+//! From a request to the three headers Web Bot Auth asks for: `Signature`,
+//! `Signature-Input` and `Signature-Agent` (draft-ietf-webbotauth-httpsig-protocol §5.2).
+
+use anyhow::{Context, Result, ensure};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use ed25519_dalek::SigningKey;
+use sfv::{DictSerializer, KeyRef, RefBareItem, StringRef};
+use url::Url;
+
+use super::keys::thumbprint;
+use super::signature_base::{Component, SignatureBase, SignatureParams};
+
+/// The label the three headers share: the vault adds one signature to a request.
+const LABEL: &str = "sig1";
+
+/// The `tag` that makes an HTTP message signature a Web Bot Auth one (§5.2.2).
+const TAG: &str = "web-bot-auth";
+
+/// How long a signature is valid. The draft allows a day; a signature is asked for right
+/// before the request leaves, so a minute bounds what a captured one is worth.
+const VALIDITY_SECS: u64 = 60;
+
+const NONCE_LEN: usize = 32;
+
+/// Where an agent's public keys are published, and what names the agent to a website:
+/// the value of `Signature-Agent`. An absolute `https` URL (§5.2.1), kept as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureAgent(String);
+
+impl SignatureAgent {
+    pub fn parse(url: &str) -> Result<Self> {
+        let parsed = Url::parse(url).with_context(|| format!("not an absolute URL: {url:?}"))?;
+        ensure!(
+            parsed.scheme() == "https" && parsed.has_host(),
+            "a Signature-Agent URL is an https one: {url:?}"
+        );
+        StringRef::from_str(url).with_context(|| format!("not printable ASCII: {url:?}"))?;
+        Ok(Self(url.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A nonce for one signature: random, never reused.
+pub fn fresh_nonce() -> Result<String> {
+    let mut bytes = [0u8; NONCE_LEN];
+    getrandom::fill(&mut bytes).context("the system random generator failed")?;
+    Ok(BASE64.encode(bytes))
+}
+
+/// The values of the three headers to add to the request, each named after its header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureHeaders {
+    pub signature: String,
+    pub signature_input: String,
+    pub signature_agent: String,
+}
+
+/// One agent's key, and the name it signs under.
+#[derive(Debug)]
+pub struct AgentSigner {
+    key: SigningKey,
+    keyid: String,
+    agent: SignatureAgent,
+}
+
+impl AgentSigner {
+    pub fn new(key: SigningKey, agent: SignatureAgent) -> Self {
+        Self {
+            keyid: thumbprint(&key.verifying_key()),
+            key,
+            agent,
+        }
+    }
+
+    /// The key's thumbprint: its `keyid`, and what the key directory lists it under.
+    pub fn keyid(&self) -> &str {
+        &self.keyid
+    }
+
+    /// Signs `method` on `target`, as of `created` (Unix seconds).
+    ///
+    /// The signature covers the host, the method and the path, so it is worth nothing on
+    /// another resource; and the agent's name, so it cannot be passed off as another's.
+    /// The query and the body are not covered.
+    pub fn sign(
+        &self,
+        method: &str,
+        target: &Url,
+        created: u64,
+        nonce: &str,
+    ) -> Result<SignatureHeaders> {
+        let components = [
+            Component::authority(target)?,
+            Component::method(method)?,
+            Component::path(target)?,
+            Component::dictionary_string("signature-agent", LABEL, self.agent.as_str())?,
+        ];
+        let params = SignatureParams {
+            created,
+            keyid: self.keyid.clone(),
+            alg: true,
+            expires: Some(created + VALIDITY_SECS),
+            nonce: Some(nonce.to_string()),
+            tag: Some(TAG.to_string()),
+        };
+        let base = SignatureBase::new(&components, &params)?;
+        let signature = base.sign(&self.key);
+
+        Ok(SignatureHeaders {
+            signature: labelled(signature.as_slice())?,
+            // The parameters exactly as they were signed, not serialized a second time.
+            signature_input: format!("{LABEL}={}", base.signature_params()),
+            signature_agent: labelled(StringRef::from_str(self.agent.as_str())?)?,
+        })
+    }
+}
+
+/// The value of a header that is a dictionary (RFC 8941 §3.2) of one member, named by the
+/// label.
+fn labelled<'a>(value: impl Into<RefBareItem<'a>>) -> Result<String> {
+    let mut dictionary = DictSerializer::new();
+    let _ = dictionary.bare_item(KeyRef::constant(LABEL), value);
+    dictionary.finish().context("a header without a member")
+}
+
+#[cfg(test)]
+mod tests {
+    use ed25519_dalek::{Signature, Verifier};
+
+    use super::super::test_vectors::{RFC_TEST_KEY_THUMBPRINT as KEYID, rfc_test_key};
+    use super::*;
+
+    const AGENT: &str = "https://signature-agent.test";
+    const CREATED: u64 = 1735689600;
+    const NONCE: &str = "bm9uY2U=";
+
+    fn signer() -> AgentSigner {
+        AgentSigner::new(rfc_test_key(), SignatureAgent::parse(AGENT).unwrap())
+    }
+
+    fn sign(method: &str, target: &str) -> SignatureHeaders {
+        let target = Url::parse(target).unwrap();
+        signer().sign(method, &target, CREATED, NONCE).unwrap()
+    }
+
+    #[test]
+    fn the_three_headers_carry_what_the_draft_requires() {
+        let headers = sign("GET", "https://Example.com/path/to/resource?page=2");
+
+        let signature_params = format!(
+            "(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"sig1\")\
+             ;created=1735689600;keyid=\"{KEYID}\";alg=\"ed25519\";expires=1735689660\
+             ;nonce=\"{NONCE}\";tag=\"web-bot-auth\""
+        );
+        assert_eq!(headers.signature_input, format!("sig1={signature_params}"));
+        assert_eq!(headers.signature_agent, format!("sig1=\"{AGENT}\""));
+
+        // The base a verifier rebuilds from the request it receives and from these headers.
+        let base = format!(
+            "\"@authority\": example.com\n\
+             \"@method\": GET\n\
+             \"@path\": /path/to/resource\n\
+             \"signature-agent\";key=\"sig1\": \"{AGENT}\"\n\
+             \"@signature-params\": {signature_params}"
+        );
+        let signature = headers
+            .signature
+            .strip_prefix("sig1=:")
+            .and_then(|s| s.strip_suffix(':'))
+            .expect("a byte sequence under the label");
+        let signature = Signature::from_slice(&BASE64.decode(signature).unwrap()).unwrap();
+        rfc_test_key()
+            .verifying_key()
+            .verify(base.as_bytes(), &signature)
+            .expect("the signature covers exactly that base");
+    }
+
+    #[test]
+    fn a_signature_is_for_one_method_on_one_resource() {
+        let reference = sign("GET", "https://example.com/a");
+        for (method, target) in [
+            ("POST", "https://example.com/a"),
+            ("GET", "https://example.com/b"),
+            ("GET", "https://other.example/a"),
+        ] {
+            assert_ne!(sign(method, target).signature, reference.signature);
+        }
+        // The query is not covered.
+        assert_eq!(sign("GET", "https://example.com/a?x=1"), reference);
+    }
+
+    #[test]
+    fn the_keyid_is_the_thumbprint_of_the_key() {
+        assert_eq!(signer().keyid(), KEYID);
+    }
+
+    #[test]
+    fn a_signature_agent_is_an_https_url_kept_as_written() {
+        assert_eq!(SignatureAgent::parse(AGENT).unwrap().as_str(), AGENT);
+        for url in [
+            "http://signature-agent.test",
+            "signature-agent.test",
+            "/.well-known/http-message-signatures-directory",
+            "mailto:bot@example.com",
+            "https://signature-agent.test/caf\u{e9}",
+            "https://signature-agent.test/\n",
+            "",
+        ] {
+            assert!(SignatureAgent::parse(url).is_err(), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn a_fresh_nonce_is_never_the_same() {
+        let nonce = fresh_nonce().unwrap();
+        assert_eq!(BASE64.decode(&nonce).unwrap().len(), NONCE_LEN);
+        assert_ne!(nonce, fresh_nonce().unwrap());
+    }
+}

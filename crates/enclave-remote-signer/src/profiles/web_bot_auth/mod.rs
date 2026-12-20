@@ -3,5 +3,6 @@
 
 pub mod keys;
 pub mod signature_base;
+pub mod signer;
 #[cfg(test)]
 mod test_vectors;
