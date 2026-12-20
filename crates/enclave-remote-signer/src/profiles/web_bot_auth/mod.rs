@@ -2,6 +2,7 @@
 //! by `draft-ietf-webbotauth-httpsig-protocol`).
 
 pub mod keys;
+pub mod policy;
 pub mod signature_base;
 pub mod signer;
 #[cfg(test)]

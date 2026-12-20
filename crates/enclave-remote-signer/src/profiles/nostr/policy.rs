@@ -22,6 +22,12 @@ struct PolicyFile {
     allowed_methods: Vec<String>,
     allowed_kinds: Vec<u16>,
     rate_limit: RateLimitFile,
+    /// The section of the Web Bot Auth profile, which reads it for itself. A build without
+    /// that profile does not know the field: it refuses the file, and nobody takes a
+    /// section nothing enforces for a policy in force.
+    #[cfg(feature = "httpsig")]
+    #[serde(default, rename = "web_bot_auth")]
+    _web_bot_auth: serde::de::IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,6 +179,15 @@ mod tests {
     fn rejects_a_misspelt_field() {
         let bad = POLICY.replace("allowed_kinds", "allowed_kind");
         assert!(Policy::from_json(&bad).is_err());
+    }
+
+    #[test]
+    fn a_web_bot_auth_section_needs_a_build_with_that_profile() {
+        let with_section = POLICY.replacen('{', r#"{ "web_bot_auth": { "agents": {} },"#, 1);
+        assert_eq!(
+            Policy::from_json(&with_section).is_ok(),
+            cfg!(feature = "httpsig")
+        );
     }
 
     #[test]

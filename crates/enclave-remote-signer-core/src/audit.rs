@@ -22,6 +22,8 @@ pub enum DenyReason {
     MethodNotAllowed,
     /// `sign_event` for a kind the policy does not allow.
     KindNotAllowed,
+    /// The HTTP request goes to a domain the agent's policy does not list.
+    DomainNotAllowed,
     /// The caller, or the bunker as a whole, exceeded its rate.
     RateLimited,
     /// No valid agent credential.
@@ -36,6 +38,7 @@ impl DenyReason {
         match self {
             Self::MethodNotAllowed => "method_not_allowed",
             Self::KindNotAllowed => "kind_not_allowed",
+            Self::DomainNotAllowed => "domain_not_allowed",
             Self::RateLimited => "rate_limited",
             Self::Unauthorized => "unauthorized",
             Self::Revoked => "revoked",

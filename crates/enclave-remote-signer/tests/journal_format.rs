@@ -48,6 +48,7 @@ fn every_refusal_reason_keeps_its_name() {
     let reasons = [
         (DenyReason::MethodNotAllowed, "method_not_allowed"),
         (DenyReason::KindNotAllowed, "kind_not_allowed"),
+        (DenyReason::DomainNotAllowed, "domain_not_allowed"),
         (DenyReason::RateLimited, "rate_limited"),
         (DenyReason::Unauthorized, "unauthorized"),
         (DenyReason::Revoked, "revoked"),
