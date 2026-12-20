@@ -30,3 +30,7 @@ aws-config         = "1"
 aws-lc-rs          = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 libc               = "0.2"
 vsock              = "0.5"
+ed25519-dalek      = "3"
+http               = "1"
+sfv                = { version = "0.15", default-features = false }
+url                = "2"

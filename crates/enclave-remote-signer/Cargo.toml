@@ -43,6 +43,10 @@ aws-sdk-kms                = { workspace = true, optional = true }
 aws-config                 = { workspace = true, optional = true }
 aws-lc-rs                  = { workspace = true, optional = true }
 libc                       = { workspace = true }
+ed25519-dalek              = { workspace = true, optional = true }
+http                       = { workspace = true, optional = true }
+sfv                        = { workspace = true, optional = true }
+url                        = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 vsock                      = { workspace = true }
@@ -55,9 +59,11 @@ default = []
 aws     = ["dep:aws-sdk-kms", "dep:aws-config", "dep:aws-lc-rs"]
 # A stand-in for KMS, for the vault under QEMU: dev identities only.
 fake-kms = ["aws"]
+# The Web Bot Auth profile: HTTP message signatures (RFC 9421) with Ed25519 keys.
+httpsig  = ["dep:ed25519-dalek", "dep:http", "dep:sfv", "dep:url"]
 
 [package.metadata.docs.rs]
-features = ["aws"]
+features = ["aws", "httpsig"]
 
 [[example]]
 name = "fake_kms"

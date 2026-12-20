@@ -4,3 +4,5 @@
 //! and the type of its keys. It opens only the keys sealed for it.
 
 pub mod nostr;
+#[cfg(feature = "httpsig")]
+pub mod web_bot_auth;
