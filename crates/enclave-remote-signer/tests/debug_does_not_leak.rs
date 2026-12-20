@@ -58,3 +58,23 @@ async fn sealed_key_debug_does_not_leak() {
     // The passphrase itself must not survive a Debug either.
     assert!(!format!("{unwrapper:?}").contains("correct horse battery staple"));
 }
+
+/// The Ed25519 keys of the Web Bot Auth profile: `ed25519-dalek` redacts too.
+#[cfg(feature = "httpsig")]
+#[test]
+fn a_web_bot_auth_key_debug_does_not_leak() {
+    use enclave_remote_signer::profiles::web_bot_auth::keys;
+
+    let key = keys::generate();
+    let rendered = format!("{key:?}");
+    let secret = key.to_bytes();
+    let lower: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+    let upper: String = secret.iter().map(|b| format!("{b:02X}")).collect();
+    let as_list = format!("{secret:?}");
+    for encoding in [lower, upper, as_list] {
+        assert!(
+            !rendered.contains(&encoding),
+            "SigningKey leaked the secret key: {rendered}"
+        );
+    }
+}

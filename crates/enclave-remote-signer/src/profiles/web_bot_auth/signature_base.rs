@@ -221,22 +221,10 @@ fn field_name(name: &str) -> Result<HeaderName> {
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::engine::general_purpose::STANDARD;
 
+    use super::super::test_vectors::{RFC_TEST_KEY_THUMBPRINT as KEYID, rfc_test_key};
     use super::*;
-
-    /// The Ed25519 test key of RFC 9421 §B.1.4, which the Web Bot Auth draft reuses.
-    /// Public knowledge: for reproducing published signatures, never for anything else.
-    const RFC_TEST_KEY_D: &str = "n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU";
-
-    fn rfc_test_key() -> SigningKey {
-        let d: [u8; 32] = URL_SAFE_NO_PAD
-            .decode(RFC_TEST_KEY_D)
-            .unwrap()
-            .try_into()
-            .unwrap();
-        SigningKey::from_bytes(&d)
-    }
 
     fn url(target: &str) -> Url {
         Url::parse(target).unwrap()
@@ -303,7 +291,6 @@ mod tests {
     /// Present on the Request".
     #[test]
     fn the_web_bot_auth_request_vector_is_reproduced_byte_for_byte() {
-        const KEYID: &str = "poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";
         const NONCE: &str = concat!(
             "n9p433xm+NJ3ph3upfBIGmsuwHw387YV7Q/F+6BSpGCVjYCqQw6rznNA8PVVLySrAWsv0hQtFioQb6E1",
             "YsauiA==",
