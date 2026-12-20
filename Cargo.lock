@@ -1120,7 +1120,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sfv 0.15.0",
+ "sfv 0.17.0",
  "sha2 0.10.9",
  "tokio",
  "tracing",
@@ -3144,22 +3144,22 @@ dependencies = [
 
 [[package]]
 name = "sfv"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "890ef0e5532daf21fdaa3dbaf991417187f3a87ab69231fe69be942495746480"
-dependencies = [
- "base64 0.22.1",
- "ref-cast",
-]
-
-[[package]]
-name = "sfv"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad2f82c45c83ee1bf0628f2d677a4fd6b08d755c25fad27a9f5600fb2e470b2"
 dependencies = [
  "base64 0.23.1",
  "indexmap",
+ "ref-cast",
+]
+
+[[package]]
+name = "sfv"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2f5da0bc47d47695d52d9edddfc354dff81088534e3551f66b675bc4ad9baee"
+dependencies = [
+ "base64 0.23.1",
  "ref-cast",
 ]
 

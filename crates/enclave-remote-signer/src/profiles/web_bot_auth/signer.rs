@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
-use sfv::{DictSerializer, KeyRef, RefBareItem, StringRef};
+use sfv::{DictionarySerializer, KeyRef, RefBareItem, StringRef};
 use url::Url;
 
 use super::keys::thumbprint;
@@ -122,8 +122,8 @@ impl AgentSigner {
 /// The value of a header that is a dictionary (RFC 8941 §3.2) of one member, named by the
 /// label.
 fn labelled<'a>(value: impl Into<RefBareItem<'a>>) -> Result<String> {
-    let mut dictionary = DictSerializer::new();
-    let _ = dictionary.bare_item(KeyRef::constant(LABEL), value);
+    let mut dictionary = DictionarySerializer::new();
+    dictionary.bare_item(KeyRef::constant(LABEL), value);
     dictionary.finish().context("a header without a member")
 }
 

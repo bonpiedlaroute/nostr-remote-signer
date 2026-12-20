@@ -3,12 +3,10 @@
 //! The vault writes these bytes itself, from the request it is asked to sign. A key signs
 //! a [`SignatureBase`] and nothing else: there is no way in for a ready-made base or a hash.
 
-use std::borrow::BorrowMut;
-
 use anyhow::{Context, Result, bail, ensure};
 use ed25519_dalek::{Signer, SigningKey};
 use http::{HeaderName, Method};
-use sfv::{Integer, ItemSerializer, KeyRef, ListSerializer, ParameterSerializer, StringRef};
+use sfv::{Integer, ItemSerializer, KeyRef, ListSerializer, StringRef};
 use url::Url;
 
 /// The name of the last line of every base (§2.3).
@@ -62,9 +60,7 @@ impl Component {
 
     /// One member of a dictionary header field (§2.1.2), when that member is a string.
     pub fn dictionary_string(field: &str, key: &str, value: &str) -> Result<Self> {
-        let value = ItemSerializer::new()
-            .bare_item(StringRef::from_str(value)?)
-            .finish();
+        let value = ItemSerializer::new(StringRef::from_str(value)?).finish();
         Self::new(field_name(field)?.as_str(), Some(key), &value)
     }
 
@@ -89,20 +85,15 @@ impl Component {
 
     /// The identifier as a line of the base starts with it (§2.5).
     fn identifier(&self) -> String {
-        self.parameters(ItemSerializer::new().bare_item(&*self.name))
-            .finish()
+        let mut identifier = ItemSerializer::new(&*self.name);
+        identifier.parameters(self.parameters());
+        identifier.finish()
     }
 
-    /// The identifier's parameters, after its `name`: wherever an identifier is written,
-    /// it is written the same.
-    fn parameters<W: BorrowMut<String>>(
-        &self,
-        name: ParameterSerializer<W>,
-    ) -> ParameterSerializer<W> {
-        match &self.key {
-            Some(key) => name.parameter(KeyRef::constant("key"), &**key),
-            None => name,
-        }
+    /// The identifier's parameters, after its name: wherever an identifier is written, it
+    /// is written the same.
+    fn parameters(&self) -> impl Iterator<Item = (&'static KeyRef, &StringRef)> {
+        self.key.iter().map(|key| (KeyRef::constant("key"), &**key))
     }
 }
 
@@ -125,32 +116,30 @@ impl SignatureParams {
     fn serialize(&self, components: &[Component]) -> Result<String> {
         let mut list = ListSerializer::new();
         let mut covered = list.inner_list();
-        // Each serializer writes as it goes, into the buffer `list` owns: what it hands
-        // back when done is not needed.
         for component in components {
-            let _ = component.parameters(covered.bare_item(&*component.name));
+            covered
+                .bare_item(&*component.name)
+                .parameters(component.parameters());
         }
 
-        let mut params = covered
-            .finish()
-            .parameter(
-                KeyRef::constant("created"),
-                Integer::try_from(self.created)?,
-            )
-            .parameter(KeyRef::constant("keyid"), StringRef::from_str(&self.keyid)?);
+        let mut params = covered.finish();
+        params.parameter(
+            KeyRef::constant("created"),
+            Integer::try_from(self.created)?,
+        );
+        params.parameter(KeyRef::constant("keyid"), StringRef::from_str(&self.keyid)?);
         if self.alg {
-            params = params.parameter(KeyRef::constant("alg"), ALGORITHM);
+            params.parameter(KeyRef::constant("alg"), ALGORITHM);
         }
         if let Some(expires) = self.expires {
-            params = params.parameter(KeyRef::constant("expires"), Integer::try_from(expires)?);
+            params.parameter(KeyRef::constant("expires"), Integer::try_from(expires)?);
         }
         if let Some(nonce) = &self.nonce {
-            params = params.parameter(KeyRef::constant("nonce"), StringRef::from_str(nonce)?);
+            params.parameter(KeyRef::constant("nonce"), StringRef::from_str(nonce)?);
         }
         if let Some(tag) = &self.tag {
-            params = params.parameter(KeyRef::constant("tag"), StringRef::from_str(tag)?);
+            params.parameter(KeyRef::constant("tag"), StringRef::from_str(tag)?);
         }
-        let _ = params.finish();
 
         list.finish().context("the signature parameters are empty")
     }
@@ -179,7 +168,7 @@ impl SignatureBase {
             text.push('\n');
             covered.push(identifier);
         }
-        text.push_str(&ItemSerializer::new().bare_item(SIGNATURE_PARAMS).finish());
+        text.push_str(&ItemSerializer::new(SIGNATURE_PARAMS).finish());
         text.push_str(": ");
         let params_at = text.len();
         text.push_str(&params.serialize(components)?);

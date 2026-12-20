@@ -33,6 +33,6 @@ vsock              = "0.5"
 ed25519-dalek      = { version = "3", features = ["rand_core"] }
 getrandom          = { version = "0.4", features = ["sys_rng"] }
 http               = "1"
-sfv                = { version = "0.15", default-features = false }
+sfv                = { version = "0.17", default-features = false }
 url                = "2"
 web-bot-auth       = "0.9"
