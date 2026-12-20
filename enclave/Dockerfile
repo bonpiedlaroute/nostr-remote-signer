@@ -7,7 +7,7 @@
 #       --build-arg KMS_ENDPOINT=http://127.0.0.1:443
 
 # Static musl binaries: the final image needs no libc, and has no shell.
-FROM rust:1.90-alpine AS build
+FROM rust:1.95-alpine AS build
 RUN apk add --no-cache musl-dev ca-certificates
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

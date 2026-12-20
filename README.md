@@ -121,7 +121,7 @@ over a local socket, not over Nostr:
 
 ## Quickstart
 
-Requires Rust 1.90+, `openssl` and `jq`. Three terminals.
+Requires Rust 1.95+, `openssl` and `jq`. Three terminals.
 
 **Terminal 1: keys and configuration**
 
