@@ -56,6 +56,8 @@ url                        = { workspace = true, optional = true }
 vsock                      = { workspace = true }
 
 [dev-dependencies]
+# The client of the local socket, in the end-to-end tests.
+hyper        = { workspace = true, features = ["client"] }
 reqwest      = { workspace = true }
 # Cloudflare's verifier: the interoperability test of the Web Bot Auth profile.
 web-bot-auth = { workspace = true }

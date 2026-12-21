@@ -21,6 +21,9 @@ use nostr_connect::prelude::*;
 use nostr_sdk::prelude::LocalRelay;
 use serde_json::{Value, json};
 
+#[cfg(feature = "httpsig")]
+mod cloudflare;
+
 /// The vault, and the name it had before: the same program.
 const VAULT: &str = env!("CARGO_BIN_EXE_enclave-signerd");
 const FORMER_NAME: &str = env!("CARGO_BIN_EXE_bunkerd");
@@ -108,6 +111,17 @@ impl Vault {
 
     /// The same, from the binary at `program`.
     async fn start_binary(program: &str, test: &str, policy: &str) -> Self {
+        Self::start_with(program, test, policy, async |_| Vec::new()).await
+    }
+
+    /// The same, once `prepare` has added to the vault's files, with the environment
+    /// variables it returns.
+    async fn start_with(
+        program: &str,
+        test: &str,
+        policy: &str,
+        prepare: impl AsyncFnOnce(&Path) -> Vec<(&'static str, PathBuf)>,
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!("e2e-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -136,8 +150,9 @@ impl Vault {
         let relay_url = relay.url().await;
 
         write_agents(&dir, identity, &[("bot", BOT_TOKEN)]);
+        let more = prepare(&dir).await;
         let vault = Self {
-            daemon: spawn_daemon(program, &dir, &relay_url),
+            daemon: spawn_daemon(program, &dir, &relay_url, &more),
             dir,
             _relay: relay,
             relay_url,
@@ -220,9 +235,15 @@ impl Drop for Vault {
     }
 }
 
-fn spawn_daemon(program: &str, dir: &Path, relay_url: &RelayUrl) -> Child {
+fn spawn_daemon(
+    program: &str,
+    dir: &Path,
+    relay_url: &RelayUrl,
+    more: &[(&'static str, PathBuf)],
+) -> Child {
     let output = File::create(dir.join("daemon.log")).unwrap();
     Command::new(program)
+        .envs(more.iter().map(|(name, value)| (name, value)))
         .env("BUNKER_ROOT_OF_TRUST", "passphrase")
         .env(PASSPHRASE_ENV, PASSPHRASE)
         .env("BUNKER_IDENTITIES", dir.join("identities.json"))
@@ -424,4 +445,299 @@ async fn sighup_revokes_an_agent_on_its_open_session() {
     // The journal still names the agent it has just cut off.
     assert_eq!(journal.lines_for(caller).last().unwrap()["agent"], "bot");
     assert_eq!(journal.decisions_for(restarted), ["connect: unauthorized"]);
+}
+
+/// The Web Bot Auth path, through the same binary: an agent asks over the local socket,
+/// and a website (Cloudflare's verifier) checks what it got.
+#[cfg(feature = "httpsig")]
+mod http {
+    use std::os::unix::fs::PermissionsExt;
+
+    use ed25519_dalek::SigningKey;
+    use enclave_remote_signer::profiles::web_bot_auth::keys;
+    use enclave_remote_signer::profiles::web_bot_auth::signer::SignatureHeaders;
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+    use hyper::{Request, StatusCode};
+    use hyper_util::rt::TokioIo;
+    use tokio::net::UnixStream;
+
+    use super::*;
+    use crate::cloudflare::{self, Received};
+
+    const CRAWLER_TOKEN: &str = "token-of-crawler";
+    const DIRECTORY: &str = "https://crawler.example/.well-known/http-message-signatures-directory";
+
+    /// The policy of the Nostr tests, and `crawler` allowed `burst` requests to one website.
+    fn policy(burst: u32) -> String {
+        let mut policy: Value = serde_json::from_str(&super::policy(20)).unwrap();
+        policy["web_bot_auth"] = json!({ "agents": { "crawler": {
+            "allowed_domains": ["shop.example"],
+            "rate_limit": { "burst": burst, "per_second": 0.001 },
+        }}});
+        policy.to_string()
+    }
+
+    /// What the operator edits before sending SIGHUP: the agents that sign HTTP requests,
+    /// as `(name, token)`, all with the key named `keyid`.
+    fn write_http_agents(dir: &Path, keyid: &str, agents: &[(&str, &str)]) {
+        let agents: Vec<Value> = agents
+            .iter()
+            .map(|(name, token)| {
+                json!({
+                    "name": name,
+                    "profile": "web-bot-auth",
+                    "identity": keyid,
+                    "token_sha256": token_hash(token),
+                })
+            })
+            .collect();
+        let file = json!({ "agents": agents }).to_string();
+        fs::write(dir.join("agents.json"), file).unwrap();
+    }
+
+    /// A vault that also holds `key`, for `crawler` to sign HTTP requests with.
+    async fn start(test: &str, burst: u32, key: &SigningKey) -> Vault {
+        let keyid = keys::thumbprint(&key.verifying_key());
+        Vault::start_with(VAULT, test, &policy(burst), async |dir| {
+            let unwrapper = PassphraseUnwrapper::from_env().unwrap();
+            let sealed = keys::seal(key, &unwrapper).await.unwrap();
+            let sealed_path = dir.join("crawler.sealed.json");
+            fs::write(&sealed_path, serde_json::to_string(&sealed).unwrap()).unwrap();
+
+            let listing = json!([{ "key": sealed_path, "signature_agent": DIRECTORY }]);
+            let listing_path = dir.join("web_bot_auth.json");
+            fs::write(&listing_path, listing.to_string()).unwrap();
+
+            write_http_agents(dir, &keyid, &[("crawler", CRAWLER_TOKEN)]);
+            vec![
+                ("BUNKER_WEB_BOT_AUTH", listing_path),
+                ("BUNKER_HTTP_SOCKET", socket(dir)),
+            ]
+        })
+        .await
+    }
+
+    fn socket(dir: &Path) -> PathBuf {
+        dir.join("sign.sock")
+    }
+
+    /// Asks the vault to sign `method` on `url`, as an agent does: one HTTP request on
+    /// the socket. Returns the status and the JSON body of the answer.
+    async fn ask(
+        vault: &Vault,
+        token: Option<&str>,
+        method: &str,
+        url: &str,
+    ) -> (StatusCode, Value) {
+        let stream = UnixStream::connect(socket(&vault.dir)).await.unwrap();
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+
+        let mut request = Request::post("/sign").header("host", "vault");
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let body = json!({ "method": method, "url": url }).to_string();
+        let request = request.body(Full::new(Bytes::from(body))).unwrap();
+
+        let response = sender.send_request(request).await.unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    /// The lines of the journal that are about HTTP requests, as `agent method authority:
+    /// approved` or `…: <reason>`.
+    fn http_decisions(journal: &Journal) -> Vec<String> {
+        journal
+            .lines
+            .iter()
+            .filter(|l| l["profile"] == "web-bot-auth")
+            .map(|l| {
+                let outcome = l["reason"].as_str().or(l["decision"].as_str()).unwrap();
+                format!(
+                    "{} {} {}: {outcome}",
+                    l["agent"].as_str().unwrap_or("-"),
+                    l["method"].as_str().unwrap(),
+                    l["authority"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_agent_gets_a_request_signed_and_a_website_verifies_it() {
+        let key = keys::generate();
+        let mut vault = start("http-sign", 20, &key).await;
+
+        let mode = fs::metadata(socket(&vault.dir))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "the socket is its owner's alone");
+
+        let asked = "https://Shop.example/orders/42?page=2&session=s3cret";
+        let (status, signed) = ask(&vault, Some(CRAWLER_TOKEN), "GET", asked).await;
+        assert_eq!(status, StatusCode::OK, "{signed}");
+        assert_eq!(
+            signed["url"],
+            "https://shop.example/orders/42?page=2&session=s3cret"
+        );
+
+        // The request as the website sees it arrive, with the three headers added.
+        let header = |name: &str| signed[name].as_str().unwrap().to_string();
+        let received = Received {
+            method: "GET",
+            authority: "shop.example",
+            path: "/orders/42",
+            headers: SignatureHeaders {
+                signature: header("signature"),
+                signature_input: header("signature_input"),
+                signature_agent: header("signature_agent"),
+            },
+        };
+        assert_eq!(
+            received.headers.signature_agent,
+            format!("sig1=\"{DIRECTORY}\"")
+        );
+        cloudflare::verify(&received, &cloudflare::directory(&[&key]))
+            .expect("Cloudflare's verifier accepts what the vault signed");
+
+        // A connection left open must not keep the vault from stopping.
+        let _idle = UnixStream::connect(socket(&vault.dir)).await.unwrap();
+        let journal = vault.stop().await;
+        assert_eq!(
+            http_decisions(&journal),
+            ["crawler GET shop.example: approved"]
+        );
+        let line = journal
+            .lines
+            .iter()
+            .find(|l| l["profile"] == "web-bot-auth")
+            .unwrap();
+        assert_eq!(line["identity"], keys::thumbprint(&key.verifying_key()));
+        assert_eq!(line["caller"], Value::Null);
+
+        // Metadata only: the website, never the path, the query or the credential.
+        for secret in ["orders", "s3cret", CRAWLER_TOKEN] {
+            assert!(!journal.raw.contains(secret), "{}", journal.raw);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_vault_refuses_and_the_journal_says_why() {
+        let key = keys::generate();
+        let mut vault = start("http-refuse", 3, &key).await;
+        let allowed = "https://shop.example/cart";
+
+        let refusals = [
+            (
+                ask(
+                    &vault,
+                    Some(CRAWLER_TOKEN),
+                    "GET",
+                    "https://bank.example/transfer?to=s3cret",
+                )
+                .await,
+                (StatusCode::FORBIDDEN, "domain_not_allowed"),
+            ),
+            (
+                ask(&vault, Some("a-guess"), "GET", allowed).await,
+                (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ),
+            (
+                ask(&vault, None, "GET", allowed).await,
+                (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ),
+            // A Nostr agent's token is worth nothing here.
+            (
+                ask(&vault, Some(BOT_TOKEN), "GET", allowed).await,
+                (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ),
+        ];
+        for ((status, body), (expected, reason)) in refusals {
+            assert_eq!((status, body), (expected, json!({ "error": reason })));
+        }
+
+        // Plain HTTP is not a request the vault signs: no decision, no journal line.
+        let (status, body) = ask(
+            &vault,
+            Some(CRAWLER_TOKEN),
+            "GET",
+            "http://shop.example/cart",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+        // Three requests in all for `crawler`, and the refused one was the first.
+        for _ in 0..2 {
+            let (status, body) = ask(&vault, Some(CRAWLER_TOKEN), "POST", allowed).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        let (status, body) = ask(&vault, Some(CRAWLER_TOKEN), "POST", allowed).await;
+        assert_eq!(
+            (status, body),
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                json!({ "error": "rate_limited" })
+            )
+        );
+
+        let journal = vault.stop().await;
+        assert_eq!(
+            http_decisions(&journal),
+            [
+                "crawler GET bank.example: domain_not_allowed",
+                "- GET shop.example: unauthorized",
+                "- GET shop.example: unauthorized",
+                "- GET shop.example: unauthorized",
+                "crawler POST shop.example: approved",
+                "crawler POST shop.example: approved",
+                "crawler POST shop.example: rate_limited",
+            ]
+        );
+        for secret in ["transfer", "s3cret", "a-guess", CRAWLER_TOKEN] {
+            assert!(!journal.raw.contains(secret), "{}", journal.raw);
+        }
+    }
+
+    #[tokio::test]
+    async fn sighup_revokes_an_http_agent() {
+        let key = keys::generate();
+        // A budget no polling can exhaust: a rate refusal must not pass for a revocation.
+        let mut vault = start("http-sighup", 1000, &key).await;
+        let allowed = "https://shop.example/cart";
+
+        let (status, _) = ask(&vault, Some(CRAWLER_TOKEN), "GET", allowed).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let keyid = keys::thumbprint(&key.verifying_key());
+        write_http_agents(&vault.dir, &keyid, &[]);
+        vault.signal(libc::SIGHUP);
+
+        // The reload is asynchronous: the token works until the vault has read the file,
+        // then never again.
+        let deadline = Instant::now() + DAEMON_DEADLINE;
+        while ask(&vault, Some(CRAWLER_TOKEN), "GET", allowed).await.0 == StatusCode::OK {
+            assert!(Instant::now() < deadline, "SIGHUP did not revoke the agent");
+            tokio::time::sleep(POLL).await;
+        }
+        let (status, body) = ask(&vault, Some(CRAWLER_TOKEN), "GET", allowed).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::UNAUTHORIZED, json!({ "error": "unauthorized" }))
+        );
+
+        let journal = vault.stop().await;
+        let decisions = http_decisions(&journal);
+        assert_eq!(decisions[0], "crawler GET shop.example: approved");
+        // The vault no longer knows whose token it was.
+        assert_eq!(
+            decisions.last().unwrap(),
+            "- GET shop.example: unauthorized"
+        );
+    }
 }
