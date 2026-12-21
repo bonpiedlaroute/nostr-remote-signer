@@ -119,6 +119,11 @@ impl AgentSigner {
         &self.keyid
     }
 
+    /// The name the key signs under.
+    pub fn agent(&self) -> &SignatureAgent {
+        &self.agent
+    }
+
     /// Signs `method` on `target`, as of `created` (Unix seconds).
     ///
     /// The signature covers the host, the method and the path, so it is worth nothing on

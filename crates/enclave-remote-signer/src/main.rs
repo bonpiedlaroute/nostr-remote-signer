@@ -12,6 +12,8 @@ use enclave_remote_signer::audit_log::audit_channel;
 use enclave_remote_signer::profiles::nostr::actions::Gate;
 use enclave_remote_signer::profiles::nostr::policy::Policy;
 use enclave_remote_signer::profiles::nostr::{identities, serve};
+#[cfg(feature = "httpsig")]
+use enclave_remote_signer::profiles::web_bot_auth;
 use enclave_remote_signer::{env_or, hardening, unwrap};
 use nostr::nips::nip19::ToBech32;
 use tokio::signal::unix::{SignalKind, signal};
@@ -56,12 +58,31 @@ pub async fn main() -> Result<()> {
         .map(|k| Identity::Nostr(k.user.public_key()))
         .collect();
 
+    // The keys that sign HTTP requests, if the vault is given any: without them it signs
+    // none, and opens no socket.
+    #[cfg(feature = "httpsig")]
+    let http_keys_path = std::env::var("BUNKER_WEB_BOT_AUTH").ok();
+    #[cfg(feature = "httpsig")]
+    let http_signers = match &http_keys_path {
+        Some(path) => web_bot_auth::identities::load(path, unwrapper.as_ref()).await?,
+        None => Vec::new(),
+    };
+    #[cfg(feature = "httpsig")]
+    let served: HashSet<Identity> = http_signers
+        .iter()
+        .map(|signer| Identity::WebBotAuth(signer.keyid().to_string()))
+        .chain(served)
+        .collect();
+
     // Default-deny policy. No policy file, no daemon: refusing to start beats approving
     // everything by accident.
     let policy_path = env_or("BUNKER_POLICY", "policy.json");
     let policy_file = std::fs::read_to_string(&policy_path)
         .with_context(|| format!("cannot read policy at {policy_path}"))?;
     let policy = Policy::from_json(&policy_file)
+        .with_context(|| format!("invalid policy at {policy_path}"))?;
+    #[cfg(feature = "httpsig")]
+    let http_policy = web_bot_auth::policy::Policy::from_json(&policy_file)
         .with_context(|| format!("invalid policy at {policy_path}"))?;
 
     // Before the agents are read, so that no reload is missed, and before serving: the
@@ -102,6 +123,25 @@ pub async fn main() -> Result<()> {
     println!("audit log                        : {audit_path}\n");
 
     let mut serving = JoinSet::new();
+
+    #[cfg(feature = "httpsig")]
+    if let Some(keys_path) = http_keys_path {
+        let socket = env_or("BUNKER_HTTP_SOCKET", "web_bot_auth.sock");
+        let listener = web_bot_auth::server::bind(socket.as_ref())
+            .with_context(|| format!("cannot listen at {socket}"))?;
+
+        println!("Web Bot Auth keys   : {keys_path}");
+        println!("Web Bot Auth socket : {socket}");
+        for signer in &http_signers {
+            println!("keyid               : {}", signer.keyid());
+            println!("Signature-Agent     : {}\n", signer.agent().as_str());
+        }
+
+        let gate = web_bot_auth::gate::Gate::new(http_policy, agents_rx.clone());
+        let service = web_bot_auth::service::Service::new(gate, http_signers, audit.clone());
+        serving.spawn(web_bot_auth::server::serve(listener, Arc::new(service)));
+    }
+
     let gate = Gate::new(policy, agents_rx, audit);
     for bunker in serve::spawn(&mut serving, identities, &relay, gate)? {
         println!("identity   : {}", bunker.identity.to_bech32()?);
