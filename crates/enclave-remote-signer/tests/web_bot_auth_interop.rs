@@ -7,20 +7,16 @@
 
 #![cfg(feature = "httpsig")]
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
+use cloudflare::{Received, directory, verify};
 use ed25519_dalek::SigningKey;
 use enclave_remote_signer::profiles::web_bot_auth::keys;
 use enclave_remote_signer::profiles::web_bot_auth::signer::{
     AgentSigner, SignatureAgent, SignatureHeaders, Target, fresh_nonce,
 };
 use enclave_remote_signer_core::unix_now;
-use web_bot_auth::components::{
-    CoveredComponent, DerivedComponent, HTTPField, HTTPFieldParameters,
-};
-use web_bot_auth::keyring::{KeyRing, Thumbprintable};
-use web_bot_auth::message_signatures::SignedMessage;
 use web_bot_auth::{ImplementationError, SignatureAgentLink, WebBotAuthError, WebBotAuthVerifier};
+
+mod cloudflare;
 
 const AGENT: &str = "https://agent.example/keys.json";
 
@@ -31,14 +27,6 @@ const TARGET: &str = "https://Shop.example/orders/42?page=2";
 /// The same request, as the website sees it arrive.
 const RECEIVED_AUTHORITY: &str = "shop.example";
 const RECEIVED_PATH: &str = "/orders/42";
-
-/// A request as a website receives it.
-struct Received {
-    method: &'static str,
-    authority: &'static str,
-    path: &'static str,
-    headers: SignatureHeaders,
-}
 
 impl Received {
     fn as_sent(headers: SignatureHeaders) -> Self {
@@ -51,34 +39,6 @@ impl Received {
     }
 }
 
-impl SignedMessage for Received {
-    fn lookup_component(&self, name: &CoveredComponent) -> Vec<String> {
-        let value = match name {
-            CoveredComponent::HTTP(HTTPField { name, parameters }) => match name.as_str() {
-                "signature" => self.headers.signature.clone(),
-                "signature-input" => self.headers.signature_input.clone(),
-                "signature-agent" => match parameters.0.as_slice() {
-                    [] => self.headers.signature_agent.clone(),
-                    // One member of the dictionary: its value, without `key=`.
-                    [HTTPFieldParameters::Key(key)] => {
-                        match self.headers.signature_agent.split_once('=') {
-                            Some((member, value)) if member == key => value.to_string(),
-                            _ => return vec![],
-                        }
-                    }
-                    _ => return vec![],
-                },
-                _ => return vec![],
-            },
-            CoveredComponent::Derived(DerivedComponent::Authority { .. }) => self.authority.into(),
-            CoveredComponent::Derived(DerivedComponent::Method { .. }) => self.method.into(),
-            CoveredComponent::Derived(DerivedComponent::Path { .. }) => self.path.into(),
-            CoveredComponent::Derived(_) => return vec![],
-        };
-        vec![value]
-    }
-}
-
 fn signer(key: SigningKey) -> AgentSigner {
     AgentSigner::new(key, SignatureAgent::parse(AGENT).unwrap())
 }
@@ -88,25 +48,6 @@ fn sign(signer: &AgentSigner, created: u64) -> SignatureHeaders {
     signer
         .sign(METHOD, &target, created, &fresh_nonce().unwrap())
         .unwrap()
-}
-
-/// The keys a website finds in the agent's directory: public keys, as JWKs.
-fn directory(keys: &[&SigningKey]) -> KeyRing {
-    let mut keyring = KeyRing::default();
-    for key in keys {
-        let jwk = Thumbprintable::OKP {
-            crv: "Ed25519".to_string(),
-            x: BASE64URL.encode(key.verifying_key().as_bytes()),
-        };
-        keyring.try_import_jwk(&jwk).unwrap();
-    }
-    keyring
-}
-
-fn verify(received: &Received, directory: &KeyRing) -> Result<(), ImplementationError> {
-    WebBotAuthVerifier::parse(received)?
-        .verify(directory, None)
-        .map(|_| ())
 }
 
 #[test]
