@@ -72,6 +72,10 @@ features = ["aws", "httpsig"]
 name = "fake_kms"
 required-features = ["fake-kms"]
 
+[[example]]
+name = "seal_web_bot_auth"
+required-features = ["httpsig"]
+
 [[bin]]
 name = "leak_probe"
 path = "src/bin/leak_probe.rs"
