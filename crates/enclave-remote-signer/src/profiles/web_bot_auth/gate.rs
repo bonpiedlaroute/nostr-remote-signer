@@ -33,13 +33,14 @@ impl Gate {
     }
 
     /// The agent `token` proves, if any, and whether a request to `target` is signed for it.
-    pub fn decide(&self, token: &str, target: &Target) -> (Option<Agent>, Decision) {
+    pub fn decide(&self, token: Option<&str>, target: &Target) -> (Option<Agent>, Decision) {
         // Clone, so the watch lock is not held.
         let agents = Arc::clone(&self.agents.borrow());
 
         // Looked up in the current list on every request: this is what revokes. There is
         // no session that could outlive the credential.
-        let Some(agent) = agents.get(&token_hash(token)).cloned() else {
+        let known = token.and_then(|token| agents.get(&token_hash(token)));
+        let Some(agent) = known.cloned() else {
             return (None, Decision::Denied(DenyReason::Unauthorized));
         };
         let decision = match self.check(&agent, target) {
@@ -148,7 +149,8 @@ mod tests {
 
         /// Who the vault took the request to come from, and what it decided.
         fn decide(&self, token: &str, url: &str) -> (Option<String>, Decision) {
-            let (agent, decision) = self.gate.decide(token, &Target::parse(url).unwrap());
+            let target = Target::parse(url).unwrap();
+            let (agent, decision) = self.gate.decide(Some(token), &target);
             (agent.map(|a| a.name), decision)
         }
     }
@@ -162,7 +164,7 @@ mod tests {
         let vault = Vault::new(&["crawler"]);
         let (agent, decision) = vault
             .gate
-            .decide("crawler", &Target::parse(ALLOWED).unwrap());
+            .decide(Some("crawler"), &Target::parse(ALLOWED).unwrap());
         assert_eq!(decision, APPROVED);
         assert_eq!(
             agent.unwrap().identity,
@@ -183,7 +185,9 @@ mod tests {
     fn an_unknown_token_names_nobody() {
         let vault = Vault::new(&["crawler"]);
         assert_eq!(vault.decide("guess", ALLOWED), (None, UNAUTHORIZED));
-        assert_eq!(vault.decide("", ALLOWED), (None, UNAUTHORIZED));
+
+        let no_token = vault.gate.decide(None, &Target::parse(ALLOWED).unwrap());
+        assert_eq!(no_token, (None, UNAUTHORIZED));
     }
 
     #[test]

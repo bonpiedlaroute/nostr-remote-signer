@@ -63,6 +63,12 @@ impl Target {
     pub fn authority(&self) -> &str {
         &self.authority
     }
+
+    /// The URL as the vault read it. The path is the one the signature covers: the
+    /// request has to go there, not to another spelling of it.
+    pub fn as_str(&self) -> &str {
+        self.url.as_str()
+    }
 }
 
 /// An absolute `https` URL. The error does not repeat the URL: the query of a target may
@@ -272,6 +278,16 @@ mod tests {
         assert_eq!(authority("https://Example.com/a?x=1"), "example.com");
         assert_eq!(authority("https://example.com:443/"), "example.com");
         assert_eq!(authority("https://example.com:8443/"), "example.com:8443");
+    }
+
+    #[test]
+    fn a_target_is_read_once_and_given_back_as_read() {
+        let as_read = |url: &str| Target::parse(url).unwrap().as_str().to_string();
+        assert_eq!(as_read("https://Example.com"), "https://example.com/");
+        assert_eq!(
+            as_read("https://example.com/a/../b?x=1"),
+            "https://example.com/b?x=1"
+        );
     }
 
     #[test]
