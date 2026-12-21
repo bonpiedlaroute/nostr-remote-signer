@@ -4,10 +4,9 @@
 //! startup: what must change at runtime — who may act — lives in `access`.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::str::FromStr;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use enclave_remote_signer_core::DenyReason;
 use nostr::nips::nip46::{NostrConnectMethod, NostrConnectRequest};
 use serde::Deserialize;
@@ -46,13 +45,6 @@ pub struct Policy {
 }
 
 impl Policy {
-    pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref();
-        let raw = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read policy at {}", path.display()))?;
-        Self::from_json(&raw).with_context(|| format!("invalid policy at {}", path.display()))
-    }
-
     pub fn from_json(raw: &str) -> Result<Self> {
         let file: PolicyFile = serde_json::from_str(raw)?;
 
@@ -132,7 +124,7 @@ mod tests {
     fn the_shipped_example_policy_is_valid() {
         // The file operators copy must never rot: if it stops parsing, this fails first.
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../policy.example.json");
-        let p = Policy::load(path).unwrap();
+        let p = Policy::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         // And it must keep A3 working: kind 9 (Buzz message) and 27235 (NIP-98 auth).
         assert_eq!(p.evaluate(&sign(9)), Ok(()));
         assert_eq!(p.evaluate(&sign(27235)), Ok(()));

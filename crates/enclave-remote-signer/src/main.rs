@@ -59,7 +59,10 @@ pub async fn main() -> Result<()> {
     // Default-deny policy. No policy file, no daemon: refusing to start beats approving
     // everything by accident.
     let policy_path = env_or("BUNKER_POLICY", "policy.json");
-    let policy = Policy::load(&policy_path)?;
+    let policy_file = std::fs::read_to_string(&policy_path)
+        .with_context(|| format!("cannot read policy at {policy_path}"))?;
+    let policy = Policy::from_json(&policy_file)
+        .with_context(|| format!("invalid policy at {policy_path}"))?;
 
     // Before the agents are read, so that no reload is missed, and before serving: the
     // default action of SIGHUP kills the process.
