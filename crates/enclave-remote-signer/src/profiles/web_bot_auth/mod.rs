@@ -2,6 +2,7 @@
 //! by `draft-ietf-webbotauth-httpsig-protocol`).
 
 pub mod gate;
+pub mod identities;
 pub mod keys;
 pub mod policy;
 pub mod signature_base;
