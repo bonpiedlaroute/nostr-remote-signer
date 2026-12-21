@@ -5,6 +5,7 @@ pub mod gate;
 pub mod identities;
 pub mod keys;
 pub mod policy;
+pub mod server;
 pub mod service;
 pub mod signature_base;
 pub mod signer;

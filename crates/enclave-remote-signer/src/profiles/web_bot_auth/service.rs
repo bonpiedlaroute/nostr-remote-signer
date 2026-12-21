@@ -124,7 +124,7 @@ fn signed(signer: Option<&AgentSigner>, method: &Method, target: &Target) -> Res
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
 
@@ -147,12 +147,12 @@ mod tests {
         }
     }"#;
 
-    const TOKEN: &str = "token-of-crawler";
+    pub(in super::super) const TOKEN: &str = "token-of-crawler";
     const AGENT_URL: &str = "https://signature-agent.test";
 
     /// A journal kept in memory.
     #[derive(Debug, Default, Clone)]
-    struct Recorder(Arc<Mutex<Vec<AuditRecord>>>);
+    pub(in super::super) struct Recorder(Arc<Mutex<Vec<AuditRecord>>>);
 
     impl AuditSink for Recorder {
         fn record(&self, record: AuditRecord) {
@@ -161,14 +161,15 @@ mod tests {
     }
 
     impl Recorder {
-        fn lines(&self) -> Vec<String> {
+        pub(in super::super) fn lines(&self) -> Vec<String> {
             let records = self.0.lock().unwrap();
             records.iter().map(AuditRecord::to_json_line).collect()
         }
     }
 
-    /// A vault holding the RFC test key, with `crawler` as its only agent.
-    fn service() -> (Service<Recorder>, Recorder) {
+    /// A vault holding the RFC test key, with `crawler` as its only agent: a hundred
+    /// requests, on `example.com`.
+    pub(in super::super) fn service() -> (Service<Recorder>, Recorder) {
         let agents = serde_json::json!({ "agents": [{
             "name": "crawler",
             "profile": "web-bot-auth",

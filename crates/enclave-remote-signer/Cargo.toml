@@ -46,6 +46,9 @@ libc                       = { workspace = true }
 ed25519-dalek              = { workspace = true, optional = true }
 getrandom                  = { workspace = true, optional = true }
 http                       = { workspace = true, optional = true }
+http-body-util             = { workspace = true, optional = true }
+hyper                      = { workspace = true, optional = true }
+hyper-util                 = { workspace = true, optional = true }
 sfv                        = { workspace = true, optional = true }
 url                        = { workspace = true, optional = true }
 
@@ -62,8 +65,18 @@ default = []
 aws     = ["dep:aws-sdk-kms", "dep:aws-config", "dep:aws-lc-rs"]
 # A stand-in for KMS, for the vault under QEMU: dev identities only.
 fake-kms = ["aws"]
-# The Web Bot Auth profile: HTTP message signatures (RFC 9421) with Ed25519 keys.
-httpsig  = ["dep:ed25519-dalek", "dep:getrandom", "dep:http", "dep:sfv", "dep:url"]
+# The Web Bot Auth profile: HTTP message signatures (RFC 9421) with Ed25519 keys, asked
+# for over a local socket.
+httpsig  = [
+    "dep:ed25519-dalek",
+    "dep:getrandom",
+    "dep:http",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:sfv",
+    "dep:url",
+]
 
 [package.metadata.docs.rs]
 features = ["aws", "httpsig"]
