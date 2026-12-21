@@ -1,9 +1,12 @@
 //! Per-signature audit: the contract.
 //!
-//! A record carries WHO asked, WHAT method, WHICH kind, and the DECISION — never the
-//! content, never the tags. Nothing here can leak a message.
+//! A record carries WHO asked, WHAT method, WHICH kind or WHICH website, and the DECISION —
+//! never the content, never the tags, never the path of a URL. Nothing here can leak a
+//! message.
 
 use core::fmt;
+
+use crate::profile::Profile;
 
 /// Seconds since the Unix epoch. One clock for every journal line, so records and gap
 /// markers can be ordered against each other.
@@ -67,17 +70,25 @@ impl Decision {
 pub struct AuditRecord {
     /// Unix seconds.
     pub at: u64,
-    /// The custodied key addressed, as its protocol names it: for Nostr, the public key
-    /// in hex.
-    pub identity: String,
-    /// Who sent the request, named the same way: for Nostr, the NIP-46 client key.
-    pub caller: String,
+    /// The profile the request came through.
+    pub profile: Profile,
+    /// The custodied key addressed, as its profile names it: for Nostr, the public key in
+    /// hex; for Web Bot Auth, the `keyid`. None when the request names no key: an HTTP
+    /// request names one through its agent only.
+    pub identity: Option<String>,
+    /// Who sent the request, named the same way: for Nostr, the NIP-46 client key. An
+    /// HTTP request has no such key.
+    pub caller: Option<String>,
     /// The agent behind the caller, if any — even a revoked one.
     pub agent: Option<String>,
-    /// NIP-46 method name, as on the wire: `sign_event`, `get_public_key`…
+    /// What was asked, as on the wire: a NIP-46 method name (`sign_event`,
+    /// `get_public_key`…), or the method of the HTTP request to sign.
     pub method: String,
     /// Event kind, for `sign_event` only.
     pub kind: Option<u16>,
+    /// The website an HTTP request goes to: the host and the port, never the path or the
+    /// query.
+    pub authority: Option<String>,
     pub decision: Decision,
 }
 
@@ -89,7 +100,7 @@ impl AuditRecord {
             Decision::Approved => ("approved", None),
             Decision::Denied(r) => ("denied", Some(r.as_str())),
         };
-        serde_json::json!({
+        let mut line = serde_json::json!({
             "at": self.at,
             "identity": self.identity,
             "caller": self.caller,
@@ -98,8 +109,14 @@ impl AuditRecord {
             "kind": self.kind,
             "decision": decision,
             "reason": reason,
-        })
-        .to_string()
+        });
+        // A Nostr line keeps the shape it had before there were profiles: the scripts
+        // that read the journal were written against it.
+        if self.profile != Profile::Nostr {
+            line["profile"] = self.profile.as_str().into();
+            line["authority"] = self.authority.as_deref().into();
+        }
+        line.to_string()
     }
 }
 

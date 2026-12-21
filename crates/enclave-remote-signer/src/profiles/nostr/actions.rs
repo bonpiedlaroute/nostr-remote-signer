@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use enclave_remote_signer_core::{AuditRecord, AuditSink, Decision, DenyReason, unix_now};
+use enclave_remote_signer_core::{AuditRecord, AuditSink, Decision, DenyReason, Profile, unix_now};
 use nostr::key::PublicKey;
 use nostr::nips::nip46::NostrConnectRequest;
 use nostr_connect::signer::NostrConnectSignerActions;
@@ -154,11 +154,13 @@ impl<S: AuditSink> NostrConnectSignerActions for PolicyActions<S> {
 
         self.gate.audit.record(AuditRecord {
             at: unix_now(),
-            identity: self.identity.to_hex(),
-            caller: caller.to_hex(),
+            profile: Profile::Nostr,
+            identity: Some(self.identity.to_hex()),
+            caller: Some(caller.to_hex()),
             agent,
             method: req.method().to_string(),
             kind,
+            authority: None,
             decision,
         });
         decision.is_approved()

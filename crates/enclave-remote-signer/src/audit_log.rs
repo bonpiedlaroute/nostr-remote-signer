@@ -270,7 +270,7 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
 
-    use enclave_remote_signer_core::Decision;
+    use enclave_remote_signer_core::{Decision, Profile};
     use nostr::key::Keys;
 
     use super::*;
@@ -370,11 +370,13 @@ mod tests {
         for _ in 0..3 {
             sink.record(AuditRecord {
                 at: unix_now(),
-                identity: caller.clone(),
-                caller: caller.clone(),
+                profile: Profile::Nostr,
+                identity: Some(caller.clone()),
+                caller: Some(caller.clone()),
                 agent: Some("bot".into()),
                 method: "ping".into(),
                 kind: None,
+                authority: None,
                 decision: Decision::Approved,
             });
         }

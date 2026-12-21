@@ -12,7 +12,7 @@ use enclave_remote_signer::access::{Agents, Identity, token_hash};
 use enclave_remote_signer::audit_log::{ChannelAuditSink, audit_channel};
 use enclave_remote_signer::profiles::nostr::actions::{Gate, PolicyActions};
 use enclave_remote_signer::profiles::nostr::policy::Policy;
-use enclave_remote_signer_core::{AuditRecord, AuditSink, Decision, unix_now};
+use enclave_remote_signer_core::{AuditRecord, AuditSink, Decision, Profile, unix_now};
 use nostr::prelude::*;
 use nostr_connect::signer::NostrConnectSignerActions;
 use serde_json::Value;
@@ -240,11 +240,13 @@ fn a_saturated_journal_writes_a_gap_instead_of_losing_lines_silently() {
     let key = Keys::generate().public_key().to_hex();
     let record = || AuditRecord {
         at: unix_now(),
-        identity: key.clone(),
-        caller: key.clone(),
+        profile: Profile::Nostr,
+        identity: Some(key.clone()),
+        caller: Some(key.clone()),
         agent: None,
         method: "ping".into(),
         kind: None,
+        authority: None,
         decision: Decision::Approved,
     };
 
