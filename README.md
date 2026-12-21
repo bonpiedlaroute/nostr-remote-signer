@@ -227,6 +227,70 @@ the operator and ignored by git; the repository ships `*.example.json` templates
 
 Signals: `SIGHUP` reloads `agents.json`; `SIGINT` (Ctrl-C) stops after flushing the journal.
 
+### Web Bot Auth
+
+Built with `--features httpsig` and given `BUNKER_WEB_BOT_AUTH`, the vault also signs
+HTTP requests, asked for over a local socket. The key directory that publishes the public
+keys is not there yet.
+
+| Variable | Default | |
+|---|---|---|
+| `BUNKER_WEB_BOT_AUTH` | — (the profile is off) | Sealed keys that sign HTTP requests, read at boot |
+| `BUNKER_HTTP_SOCKET` | `web_bot_auth.sock` | The Unix socket agents ask on, mode 0600 |
+
+```bash
+# A key for the agent, generated and sealed locally, never displayed. Prints its keyid.
+cargo run -q --features httpsig --example seal_web_bot_auth -- crawler.sealed.json
+```
+
+```jsonc
+// web_bot_auth.json — one entry per key, with the URL its public key is published at
+[ { "key": "crawler.sealed.json",
+    "signature_agent": "https://crawler.example/.well-known/http-message-signatures-directory" } ]
+
+// policy.json — one more section, optional. Default-deny: an agent it does not name
+// signs nothing, and a domain is the exact host (and port, unless 443), no wildcard
+"web_bot_auth": {
+  "agents": {
+    "crawler": {
+      "allowed_domains": ["example.com", "api.example.com:8443"],
+      "rate_limit": { "burst": 10, "per_second": 1.0 }
+    }
+  }
+}
+
+// agents.json — `profile` says what the agent signs (absent: Nostr), and `identity` is
+// the keyid printed by seal_web_bot_auth
+{ "name": "crawler", "profile": "web-bot-auth", "identity": "<keyid>", "token_sha256": "…" }
+```
+
+The agent sends the method and the URL of the request it is about to make, with its token:
+
+```bash
+curl --unix-socket web_bot_auth.sock http://vault/sign \
+     -H "Authorization: Bearer $(cat crawler.token)" \
+     -d '{"method":"GET","url":"https://example.com/orders/42?page=2"}'
+```
+
+```json
+{"signature":"sig1=:l5c2…TCg==:","signature_input":"sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"sig1\");created=…","signature_agent":"sig1=\"https://crawler.example/…\"","url":"https://example.com/orders/42?page=2"}
+```
+
+The three values go into the `Signature`, `Signature-Input` and `Signature-Agent` headers
+of the request, sent to `url` as returned: the signature covers the host, the method and
+the path, for one minute. Only `https` URLs are signed.
+
+| Status | Body | |
+|---|---|---|
+| 200 | the three headers and `url` | Signed |
+| 401 | `{"error":"unauthorized"}` | No token, or one that names no agent of this profile |
+| 403 | `{"error":"domain_not_allowed"}` | The policy does not list this domain for this agent |
+| 429 | `{"error":"rate_limited"}` | The agent is over its rate; every request counts, refused or not |
+| 400 | `{"error":"invalid_request","detail":"…"}` | Not a request to sign: nothing is journaled |
+
+An agent is revoked as for Nostr: remove it from `agents.json`, send `SIGHUP`. Its next
+request gets a 401.
+
 ## The audit journal
 
 ```json
@@ -237,6 +301,17 @@ Signals: `SIGHUP` reloads `agents.json`; `SIGINT` (Ctrl-C) stops after flushing 
 Reasons: `method_not_allowed`, `kind_not_allowed`, `rate_limited`, `unauthorized`,
 `revoked`. `caller` is the agent's NIP-46 transport key; `agent` is the name its
 credential proved, kept on refusals and after revocation.
+
+A signed HTTP request leaves the same line, with two more fields: its `profile` and the
+`authority` it goes to. Never the path or the query.
+
+```json
+{"agent":"crawler","at":1797808417,"authority":"example.com","caller":null,"decision":"approved","identity":"CpxO…l7GI","kind":null,"method":"GET","profile":"web-bot-auth","reason":null}
+{"agent":"crawler","at":1797808417,"authority":"bank.example","caller":null,"decision":"denied","identity":"CpxO…l7GI","kind":null,"method":"GET","profile":"web-bot-auth","reason":"domain_not_allowed"}
+```
+
+There, `identity` is the `keyid` of the agent's key, `method` the HTTP method, and the
+reasons are `unauthorized`, `rate_limited` and `domain_not_allowed`.
 
 ## Threat model
 
