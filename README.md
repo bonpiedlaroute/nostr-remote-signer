@@ -230,13 +230,14 @@ Signals: `SIGHUP` reloads `agents.json`; `SIGINT` (Ctrl-C) stops after flushing 
 ### Web Bot Auth
 
 Built with `--features httpsig` and given `BUNKER_WEB_BOT_AUTH`, the vault also signs
-HTTP requests, asked for over a local socket. The key directory that publishes the public
-keys is not there yet.
+HTTP requests, asked for over a local socket, and writes the public keys for
+`key-directory` to publish.
 
 | Variable | Default | |
 |---|---|---|
 | `BUNKER_WEB_BOT_AUTH` | — (the profile is off) | Sealed keys that sign HTTP requests, read at boot |
 | `BUNKER_HTTP_SOCKET` | `web_bot_auth.sock` | The Unix socket agents ask on, mode 0600 |
+| `BUNKER_KEY_DIRECTORY` | `key_directory.json` | The public keys: written by the vault at boot, read by `key-directory` |
 
 ```bash
 # A key for the agent, generated and sealed locally, never displayed. Prints its keyid.
@@ -290,6 +291,44 @@ the path, for one minute. Only `https` URLs are signed.
 
 An agent is revoked as for Nostr: remove it from `agents.json`, send `SIGHUP`. Its next
 request gets a 401.
+
+**The key directory.** A website verifies a signature with the public key it fetches at
+the `signature_agent` URL. `key-directory` serves it: a separate process that holds no
+key and reads one file, the one the vault wrote.
+
+```bash
+cargo run -q --features httpsig --bin key-directory    # after the vault: it needs the file
+```
+
+It listens in plain HTTP on `BUNKER_KEY_DIRECTORY_LISTEN` (default `127.0.0.1:7778`).
+Put it behind whatever terminates TLS for the `signature_agent` URLs, and have that
+forward the `Host` it received: the directory answers for the exact URL, and 404 for
+any other.
+
+```bash
+curl -H 'Host: crawler.example' \
+     http://127.0.0.1:7778/.well-known/http-message-signatures-directory
+```
+
+```json
+{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"Zpld…hRo","x":"eTKQ…F1w","use":"sig"}]}
+```
+
+Answers carry `Cache-Control: max-age=3600`: a website may keep the keys for an hour.
+
+**Rotating a key.** Keys listed with the same `signature_agent` are published together,
+and `agents.json` says which one an agent signs with:
+
+1. Generate the new key with `seal_web_bot_auth`, add it to `web_bot_auth.json` under the
+   same `signature_agent`, restart the vault. Both keys are published; the agent still
+   signs with the old one.
+2. An hour later, once no website holds a directory without the new key, set the agent's
+   `identity` to the new keyid and send `SIGHUP`.
+3. A few minutes later, remove the old key from `web_bot_auth.json` and restart the
+   vault. Websites stop accepting the old key within the hour.
+
+Removing a key is not a revocation: nothing tells a website to drop it before its copy
+of the directory expires.
 
 ## The audit journal
 
