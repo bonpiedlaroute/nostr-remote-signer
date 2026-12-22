@@ -829,4 +829,24 @@ mod http {
             "- GET shop.example: unauthorized"
         );
     }
+
+    /// An enclave image always sets the variable, and leaves it empty for a vault that
+    /// signs no HTTP request.
+    #[tokio::test]
+    async fn an_empty_keys_path_leaves_the_profile_off() {
+        let policy = super::policy(20);
+        let mut vault = Vault::start_with(VAULT, "http-off", &policy, async |dir| {
+            vec![
+                ("BUNKER_WEB_BOT_AUTH", PathBuf::new()),
+                ("BUNKER_HTTP_SOCKET", socket(dir)),
+                ("BUNKER_KEY_DIRECTORY", published(dir)),
+            ]
+        })
+        .await;
+
+        // It serves Nostr, or `start_with` would not have returned, and nothing else.
+        assert!(!socket(&vault.dir).exists());
+        assert!(!published(&vault.dir).exists());
+        vault.stop().await;
+    }
 }

@@ -22,8 +22,13 @@ struct KeyFile {
 
 /// Where the keys are listed, if the vault is given any: without them it signs no HTTP
 /// request. Read by `enclave-signerd`, and by `enclave-init` to know what to bridge.
+///
+/// Empty counts as not set: an enclave image always has the variable, and a build
+/// argument fills it or not.
 pub fn path() -> Option<String> {
-    std::env::var("BUNKER_WEB_BOT_AUTH").ok()
+    std::env::var("BUNKER_WEB_BOT_AUTH")
+        .ok()
+        .filter(|path| !path.is_empty())
 }
 
 pub async fn load(path: &str, unwrapper: &dyn KeyUnwrapper) -> Result<Vec<AgentSigner>> {
