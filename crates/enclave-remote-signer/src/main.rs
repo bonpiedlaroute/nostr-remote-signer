@@ -130,8 +130,14 @@ pub async fn main() -> Result<()> {
         let listener = web_bot_auth::server::bind(socket.as_ref())
             .with_context(|| format!("cannot listen at {socket}"))?;
 
+        // The public keys, for `key-directory` to serve: written before the first
+        // signature, so that no signature names a key nobody can fetch.
+        let directory = web_bot_auth::directory::path();
+        web_bot_auth::directory::Directory::of(&http_signers).write(directory.as_ref())?;
+
         println!("Web Bot Auth keys   : {keys_path}");
         println!("Web Bot Auth socket : {socket}");
+        println!("key directory       : {directory}");
         for signer in &http_signers {
             println!("keyid               : {}", signer.keyid());
             println!("Signature-Agent     : {}\n", signer.agent().as_str());
