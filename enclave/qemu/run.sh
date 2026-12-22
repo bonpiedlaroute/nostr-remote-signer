@@ -29,7 +29,9 @@ python3 "$HERE/heartbeat.py" >"$LOGS/heartbeat.log" 2>&1 &
 heartbeat=$!
 
 rm -f "$SOCKET"
-vhost-device-vsock --vm "guest-cid=4,forward-cid=1,forward-listen=9001,socket=$SOCKET" \
+# forward-listen: the ports the host reaches in the enclave, at CID 1. 7003 is the
+# vault's Web Bot Auth socket (enclave/parent.sh, ENCLAVE_CID=1).
+vhost-device-vsock --vm "guest-cid=4,forward-cid=1,forward-listen=9001+7003,socket=$SOCKET" \
     >"$LOGS/vsock.log" 2>&1 &
 vsock=$!
 
