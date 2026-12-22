@@ -5,6 +5,9 @@
 //! the transport relay and KMS to the parent, then runs the given program and exits with
 //! it. Meanwhile, it keeps the program's agents in step with the parent's.
 //!
+//! When the image lists Web Bot Auth keys, it also brings the parent's requests to the
+//! vault's socket, and hands the parent the public keys the vault wrote.
+//!
 //! Usage (the image's ENTRYPOINT): enclave-init /enclave-signerd
 
 use std::net::{Shutdown, TcpStream};
@@ -102,6 +105,30 @@ fn splice<C: Duplex, U: Duplex>(client: C, upstream: U) -> io::Result<()> {
     Ok(())
 }
 
+/// Hand the parent the public keys the vault wrote at `path`, when they are not the ones
+/// it already has. True if `send` was given them.
+#[cfg(feature = "httpsig")]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn sync_directory(
+    path: &str,
+    sent: &mut Vec<u8>,
+    send: impl FnOnce(&[u8]) -> io::Result<()>,
+) -> io::Result<bool> {
+    let keys = match fs::read(path) {
+        Ok(keys) => keys,
+        // Not written yet: the vault is still opening its keys.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if keys == *sent {
+        return Ok(false);
+    }
+    // Remembered only once the parent has them: a parent that is away gets them later.
+    send(&keys)?;
+    *sent = keys;
+    Ok(true)
+}
+
 /// What the vault gets when the parent serves no list: no agent at all.
 const NO_AGENTS: &[u8] = br#"{ "agents": [] }"#;
 
@@ -153,8 +180,15 @@ mod enclave {
     /// this vsock port to the parent.
     const KMS_TCP_PORT: u16 = 443;
     const KMS_PORT: u32 = 8000;
-    /// A change on the parent reaches the vault within this.
+    /// A change on the parent reaches the vault within this, and the vault's public keys
+    /// reach the parent within this.
     const AGENTS_POLL: Duration = Duration::from_secs(1);
+    /// Web Bot Auth: the parent connects here to reach the vault's socket, and is sent
+    /// the vault's public keys there. Must match enclave/parent.sh.
+    #[cfg(feature = "httpsig")]
+    const SIGN_PORT: u32 = 7003;
+    #[cfg(feature = "httpsig")]
+    const DIRECTORY_PORT: u32 = 7004;
 
     pub fn main() -> Result<()> {
         let mut args = std::env::args().skip(1);
@@ -187,6 +221,9 @@ mod enclave {
             });
         }
 
+        #[cfg(feature = "httpsig")]
+        let mut directory = web_bot_auth::bridge(parent)?;
+
         // Inherited across exec: until the vault installs its handler, which it does before
         // reading the agents, a SIGHUP is ignored instead of killing it.
         // SAFETY: SIG_IGN runs no code.
@@ -210,6 +247,10 @@ mod enclave {
                     },
                     Ok(false) => {}
                     Err(e) => eprintln!("agents: cannot write {agents_path}: {e}"),
+                }
+                #[cfg(feature = "httpsig")]
+                if let Some(directory) = &mut directory {
+                    directory.sync();
                 }
             }
         });
@@ -291,6 +332,79 @@ mod enclave {
         Ok(agents)
     }
 
+    /// Web Bot Auth across the enclave's wall, in both directions.
+    #[cfg(feature = "httpsig")]
+    mod web_bot_auth {
+        use std::io::{self, Write};
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+
+        use anyhow::{Context, Result};
+        use enclave_remote_signer::profiles::web_bot_auth::{directory, identities, server};
+        use vsock::{VMADDR_CID_ANY, VsockAddr, VsockListener, VsockStream};
+
+        use super::super::{Duplex, sync_directory};
+        use super::{DIRECTORY_PORT, SIGN_PORT};
+
+        /// The public keys on their way to the parent.
+        pub struct Directory {
+            path: String,
+            parent: VsockAddr,
+            sent: Vec<u8>,
+            /// Whether the last attempt failed: an absent parent is reported once.
+            failing: bool,
+        }
+
+        /// Nothing, unless the image lists keys for the profile. Then: every connection
+        /// of the parent is carried to the vault's socket, where a request is worth
+        /// nothing without an agent's token; and the public keys are to be sent.
+        pub fn bridge(parent: u32) -> Result<Option<Directory>> {
+            if identities::path().is_none() {
+                return Ok(None);
+            }
+            let listener = VsockListener::bind(&VsockAddr::new(VMADDR_CID_ANY, SIGN_PORT))
+                .with_context(|| format!("cannot listen on vsock port {SIGN_PORT}"))?;
+            let socket = server::socket_path();
+            thread::spawn(move || {
+                super::super::bridge(listener.incoming(), move || UnixStream::connect(&socket))
+            });
+
+            Ok(Some(Directory {
+                path: directory::path(),
+                parent: VsockAddr::new(parent, DIRECTORY_PORT),
+                sent: Vec::new(),
+                failing: false,
+            }))
+        }
+
+        impl Directory {
+            pub fn sync(&mut self) {
+                let parent = self.parent;
+                let send = |keys: &[u8]| VsockStream::connect(&parent)?.write_all(keys);
+                let outcome = sync_directory(&self.path, &mut self.sent, send);
+                match &outcome {
+                    Ok(true) => eprintln!("key directory: handed to the parent"),
+                    Ok(false) => {}
+                    Err(e) if !self.failing => {
+                        eprintln!("key directory: not handed to the parent yet ({e})");
+                    }
+                    Err(_) => {}
+                }
+                self.failing = outcome.is_err();
+            }
+        }
+
+        impl Duplex for UnixStream {
+            fn second_handle(&self) -> io::Result<Self> {
+                self.try_clone()
+            }
+
+            fn end_writing(&self) -> io::Result<()> {
+                self.shutdown(std::net::Shutdown::Write)
+            }
+        }
+    }
+
     impl Duplex for VsockStream {
         fn second_handle(&self) -> io::Result<Self> {
             self.try_clone()
@@ -363,6 +477,35 @@ mod tests {
             client.read_to_string(&mut answer).unwrap();
             assert_eq!(answer, format!("answer to {request}"));
         }
+    }
+
+    #[cfg(feature = "httpsig")]
+    #[test]
+    fn the_public_keys_reach_the_parent_once_per_change() {
+        let path = std::env::temp_dir().join(format!("d15-directory-{}.json", std::process::id()));
+        let path = path.to_str().unwrap();
+        let mut sent = Vec::new();
+        let mut received = Vec::new();
+        let away = |_: &[u8]| Err(io::ErrorKind::ConnectionRefused.into());
+
+        // The vault has not written them yet.
+        assert!(!sync_directory(path, &mut sent, away).unwrap());
+
+        fs::write(path, "first keys").unwrap();
+        // A parent that is away gets them at a later attempt.
+        assert!(sync_directory(path, &mut sent, away).is_err());
+        let mut receive = |keys: &[u8]| {
+            received.push(keys.to_vec());
+            Ok(())
+        };
+        assert!(sync_directory(path, &mut sent, &mut receive).unwrap());
+        assert!(!sync_directory(path, &mut sent, &mut receive).unwrap());
+
+        // The vault started again with other keys.
+        fs::write(path, "second keys").unwrap();
+        assert!(sync_directory(path, &mut sent, &mut receive).unwrap());
+        assert_eq!(received, [b"first keys".to_vec(), b"second keys".to_vec()]);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
