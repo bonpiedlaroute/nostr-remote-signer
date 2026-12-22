@@ -7,7 +7,8 @@
 //!
 //! Usage (the image's ENTRYPOINT): enclave-init /enclave-signerd
 
-use std::{fs, io};
+use std::net::{Shutdown, TcpStream};
+use std::{fs, io, thread};
 
 use anyhow::{Result, bail};
 use zeroize::Zeroizing;
@@ -52,6 +53,55 @@ fn parse_boot_env(raw: &str) -> Result<Vec<(&'static str, Zeroizing<String>)>> {
     Ok(env)
 }
 
+/// A connection a bridge copies both ways at once: it needs two handles on it, and a way
+/// to tell the other end that nothing more will come.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+trait Duplex: io::Read + io::Write + Send + Sized + 'static {
+    fn second_handle(&self) -> io::Result<Self>;
+    fn end_writing(&self) -> io::Result<()>;
+}
+
+impl Duplex for TcpStream {
+    fn second_handle(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+
+    fn end_writing(&self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+    }
+}
+
+/// Carry each connection of `incoming` to a connection of its own made by `connect`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn bridge<C: Duplex, U: Duplex>(
+    incoming: impl Iterator<Item = io::Result<C>>,
+    connect: impl Fn() -> io::Result<U> + Clone + Send + 'static,
+) {
+    for client in incoming.flatten() {
+        let connect = connect.clone();
+        thread::spawn(move || {
+            if let Err(e) = connect().and_then(|upstream| splice(client, upstream)) {
+                eprintln!("bridge: {e}");
+            }
+        });
+    }
+}
+
+/// Copy both ways until each side closes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn splice<C: Duplex, U: Duplex>(client: C, upstream: U) -> io::Result<()> {
+    let (mut from_client, mut to_upstream) = (client.second_handle()?, upstream.second_handle()?);
+    let up = thread::spawn(move || {
+        let _ = io::copy(&mut from_client, &mut to_upstream);
+        let _ = to_upstream.end_writing();
+    });
+    let (mut from_upstream, mut to_client) = (upstream, client);
+    let _ = io::copy(&mut from_upstream, &mut to_client);
+    let _ = to_client.end_writing();
+    let _ = up.join();
+    Ok(())
+}
+
 /// What the vault gets when the parent serves no list: no agent at all.
 const NO_AGENTS: &[u8] = br#"{ "agents": [] }"#;
 
@@ -80,7 +130,7 @@ fn sync_agents(served: io::Result<Vec<u8>>, path: &str, current: &mut Vec<u8>) -
 mod enclave {
     use std::fs;
     use std::io::{self, Read};
-    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::net::{Shutdown, TcpListener};
     use std::process::Command;
     use std::thread;
     use std::time::Duration;
@@ -90,7 +140,7 @@ mod enclave {
     use vsock::{VsockAddr, VsockStream};
     use zeroize::Zeroizing;
 
-    use super::sync_agents;
+    use super::{Duplex, bridge, sync_agents};
 
     /// The parent instance, as seen from any Nitro enclave.
     const PARENT_CID: u32 = 3;
@@ -131,7 +181,10 @@ mod enclave {
         for (tcp, vsock) in [(RELAY_PORT, RELAY_PORT.into()), (KMS_TCP_PORT, KMS_PORT)] {
             let listener = TcpListener::bind(("127.0.0.1", tcp))
                 .with_context(|| format!("cannot listen on 127.0.0.1:{tcp}"))?;
-            thread::spawn(move || bridge(listener, VsockAddr::new(parent, vsock)));
+            let upstream = VsockAddr::new(parent, vsock);
+            thread::spawn(move || {
+                bridge(listener.incoming(), move || VsockStream::connect(&upstream))
+            });
         }
 
         // Inherited across exec: until the vault installs its handler, which it does before
@@ -238,29 +291,14 @@ mod enclave {
         Ok(agents)
     }
 
-    fn bridge(listener: TcpListener, parent: VsockAddr) {
-        for client in listener.incoming().flatten() {
-            thread::spawn(move || {
-                if let Err(e) = splice(client, parent) {
-                    eprintln!("relay bridge: {e}");
-                }
-            });
+    impl Duplex for VsockStream {
+        fn second_handle(&self) -> io::Result<Self> {
+            self.try_clone()
         }
-    }
 
-    /// Copy both ways until each side closes.
-    fn splice(client: TcpStream, parent: VsockAddr) -> io::Result<()> {
-        let upstream = VsockStream::connect(&parent)?;
-        let (mut from_client, mut to_parent) = (client.try_clone()?, upstream.try_clone()?);
-        let up = thread::spawn(move || {
-            let _ = io::copy(&mut from_client, &mut to_parent);
-            let _ = to_parent.shutdown(Shutdown::Write);
-        });
-        let (mut from_parent, mut to_client) = (upstream, client);
-        let _ = io::copy(&mut from_parent, &mut to_client);
-        let _ = to_client.shutdown(Shutdown::Write);
-        let _ = up.join();
-        Ok(())
+        fn end_writing(&self) -> io::Result<()> {
+            self.shutdown(Shutdown::Write)
+        }
     }
 }
 
@@ -288,6 +326,42 @@ mod tests {
             "",
         ] {
             assert!(parse_boot_env(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn a_bridge_carries_a_request_and_its_answer() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        // What is bridged to: reads a request to its end, then answers.
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        thread::spawn(move || {
+            for mut stream in upstream.incoming().flatten() {
+                let mut request = String::new();
+                stream.read_to_string(&mut request).unwrap();
+                stream
+                    .write_all(format!("answer to {request}").as_bytes())
+                    .unwrap();
+            }
+        });
+
+        let entrance = TcpListener::bind("127.0.0.1:0").unwrap();
+        let entrance_addr = entrance.local_addr().unwrap();
+        thread::spawn(move || {
+            let accepted = std::iter::from_fn(move || Some(entrance.accept().map(|(s, _)| s)));
+            bridge(accepted, move || TcpStream::connect(upstream_addr))
+        });
+
+        // Each connection gets an upstream connection of its own.
+        for request in ["one", "two"] {
+            let mut client = TcpStream::connect(entrance_addr).unwrap();
+            client.write_all(request.as_bytes()).unwrap();
+            client.end_writing().unwrap();
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert_eq!(answer, format!("answer to {request}"));
         }
     }
 
