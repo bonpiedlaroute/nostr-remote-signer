@@ -50,6 +50,7 @@ http-body-util             = { workspace = true, optional = true }
 hyper                      = { workspace = true, optional = true }
 hyper-util                 = { workspace = true, optional = true }
 sfv                        = { workspace = true, optional = true }
+tokio-util                 = { workspace = true, optional = true }
 url                        = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -77,6 +78,7 @@ httpsig  = [
     "dep:hyper",
     "dep:hyper-util",
     "dep:sfv",
+    "dep:tokio-util",
     "dep:url",
 ]
 

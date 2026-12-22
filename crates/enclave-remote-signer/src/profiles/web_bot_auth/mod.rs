@@ -1,6 +1,7 @@
 //! The Web Bot Auth profile: HTTP requests signed with Ed25519 keys (RFC 9421, as profiled
 //! by `draft-ietf-webbotauth-httpsig-protocol`).
 
+pub mod connections;
 pub mod gate;
 pub mod identities;
 pub mod keys;

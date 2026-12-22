@@ -13,6 +13,7 @@ nostr              = { version = "0.45", features  = ["std", "os-rng", "nip46"] 
 nostr-connect      = "0.45"
 nostr-sdk          = { version = "0.45", features = ["local-relay"] }
 tokio              = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util         = { version = "0.7", features = ["codec", "net"] }
 anyhow             = "1"
 thiserror          = "2"
 tracing            = "0.1"

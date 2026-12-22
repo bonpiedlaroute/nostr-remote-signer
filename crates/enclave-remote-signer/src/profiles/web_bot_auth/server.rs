@@ -3,7 +3,6 @@
 //! The socket belongs to its owner alone, and every request still carries the token of
 //! an agent: reaching the socket proves nothing.
 
-use std::convert::Infallible;
 use std::fs::Permissions;
 use std::io;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -13,18 +12,15 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use enclave_remote_signer_core::{AuditSink, DenyReason};
-use http::header::{AUTHORIZATION, CONTENT_TYPE};
+use http::header::AUTHORIZATION;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Body, Bytes};
-use hyper::server::conn::http1;
-use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::net::{UnixListener, UnixSocket};
-use tokio::task::JoinSet;
 
+use super::connections;
 use super::service::{Outcome, Service};
 
 const PATH: &str = "/sign";
@@ -71,27 +67,11 @@ pub async fn serve<S: AuditSink + 'static>(
     listener: UnixListener,
     service: Arc<Service<S>>,
 ) -> Result<()> {
-    let mut connections = JoinSet::new();
-    loop {
-        tokio::select! {
-            accepted = listener.accept() => {
-                let (stream, _) = accepted?;
-                let service = Arc::clone(&service);
-                connections.spawn(async move {
-                    let answer = service_fn(|request| {
-                        let service = Arc::clone(&service);
-                        async move { Ok::<_, Infallible>(answer(&service, request).await) }
-                    });
-                    let served = http1::Builder::new().serve_connection(TokioIo::new(stream), answer);
-                    if let Err(e) = served.await {
-                        tracing::debug!(error = %e, "connection closed on an error");
-                    }
-                });
-            }
-            // Finished connections are forgotten as they finish.
-            Some(_) = connections.join_next() => {}
-        }
-    }
+    connections::serve(listener, move |request| {
+        let service = Arc::clone(&service);
+        async move { answer(&service, request).await }
+    })
+    .await
 }
 
 async fn answer<S, B>(service: &Service<S>, request: Request<B>) -> Response<Full<Bytes>>
@@ -152,17 +132,14 @@ fn error(status: StatusCode, code: &str, detail: Option<&str>) -> Response<Full<
 
 fn respond(status: StatusCode, body: &impl serde::Serialize) -> Response<Full<Bytes>> {
     let body = serde_json::to_vec(body).expect("a body of strings always serializes");
-    let mut response = Response::new(Full::new(Bytes::from(body)));
-    *response.status_mut() = status;
-    let json = http::HeaderValue::from_static("application/json");
-    response.headers_mut().insert(CONTENT_TYPE, json);
-    response
+    connections::response(status, "application/json", body)
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
+    use http::header::CONTENT_TYPE;
     use serde_json::Value;
 
     use super::super::service::tests::{Recorder, TOKEN, service};

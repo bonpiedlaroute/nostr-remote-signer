@@ -1126,6 +1126,7 @@ dependencies = [
  "sfv 0.17.0",
  "sha2 0.10.9",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
  "url",
