@@ -108,3 +108,9 @@ path = "src/bin/enclave_init.rs"
 [[bin]]
 name = "journal-sink"
 path = "src/bin/journal_sink.rs"
+
+# Serves the public keys of the Web Bot Auth profile: holds no key.
+[[bin]]
+name = "key-directory"
+path = "src/bin/key_directory.rs"
+required-features = ["httpsig"]
