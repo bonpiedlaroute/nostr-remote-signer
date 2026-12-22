@@ -330,6 +330,36 @@ and `agents.json` says which one an agent signs with:
 Removing a key is not a revocation: nothing tells a website to drop it before its copy
 of the directory expires.
 
+**In an enclave.** An enclave has no socket an agent could reach and no disk a web server
+could read: `enclave-init` carries both over vsock, and `enclave/parent.sh` gives them
+their usual shape on the parent instance.
+
+| | Direction | vsock port |
+|---|---|---|
+| Requests to sign | parent → enclave | 7003 |
+| Public keys, when the vault starts | enclave → parent | 7004 |
+
+```bash
+# The image: the profile is built in, and reads enclave/conf/web_bot_auth.json
+docker build -f enclave/Dockerfile --build-arg WEB_BOT_AUTH=web_bot_auth.json -t vault .
+
+# The parent: the CID is the one given to `nitro-cli run-enclave --enclave-cid`
+ENCLAVE_CID=16 BUNKER_AGENTS=agents.json enclave/parent.sh
+```
+
+Agents on the parent then ask on `BUNKER_HTTP_SOCKET`, and `key-directory` serves
+`BUNKER_KEY_DIRECTORY`, as with a vault outside an enclave. What the enclave changes:
+
+- The private keys never leave it. The parent sees requests, answers and public keys.
+- The socket on the parent is its owner's only, but any process of the parent can open
+  vsock port 7003: the agent's token is what authorises a request, there as elsewhere.
+- The parent publishes the keys, so whoever controls it, or the TLS endpoint in front
+  of it, decides which keys websites accept at that URL. The enclave protects the
+  agent's key, not the agent's name: such a party cannot sign with the vault's key or
+  around its policy and journal, but it could publish a key of its own.
+
+This path has been run over vsock on a single machine, not yet on Nitro.
+
 ## The audit journal
 
 ```json
