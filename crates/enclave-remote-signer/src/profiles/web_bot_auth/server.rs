@@ -39,6 +39,11 @@ struct SignBody {
     url: String,
 }
 
+/// Where `enclave-signerd` listens, and where `enclave-init` brings the parent's requests.
+pub fn socket_path() -> String {
+    crate::env_or("BUNKER_HTTP_SOCKET", "web_bot_auth.sock")
+}
+
 /// Listens at `path`, on a socket only its owner can connect to.
 pub fn bind(path: &Path) -> io::Result<UnixListener> {
     match std::fs::symlink_metadata(path) {

@@ -61,7 +61,7 @@ pub async fn main() -> Result<()> {
     // The keys that sign HTTP requests, if the vault is given any: without them it signs
     // none, and opens no socket.
     #[cfg(feature = "httpsig")]
-    let http_keys_path = std::env::var("BUNKER_WEB_BOT_AUTH").ok();
+    let http_keys_path = web_bot_auth::identities::path();
     #[cfg(feature = "httpsig")]
     let http_signers = match &http_keys_path {
         Some(path) => web_bot_auth::identities::load(path, unwrapper.as_ref()).await?,
@@ -126,7 +126,7 @@ pub async fn main() -> Result<()> {
 
     #[cfg(feature = "httpsig")]
     if let Some(keys_path) = http_keys_path {
-        let socket = env_or("BUNKER_HTTP_SOCKET", "web_bot_auth.sock");
+        let socket = web_bot_auth::server::socket_path();
         let listener = web_bot_auth::server::bind(socket.as_ref())
             .with_context(|| format!("cannot listen at {socket}"))?;
 

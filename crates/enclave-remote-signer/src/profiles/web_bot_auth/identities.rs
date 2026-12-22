@@ -20,6 +20,12 @@ struct KeyFile {
     signature_agent: String,
 }
 
+/// Where the keys are listed, if the vault is given any: without them it signs no HTTP
+/// request. Read by `enclave-signerd`, and by `enclave-init` to know what to bridge.
+pub fn path() -> Option<String> {
+    std::env::var("BUNKER_WEB_BOT_AUTH").ok()
+}
+
 pub async fn load(path: &str, unwrapper: &dyn KeyUnwrapper) -> Result<Vec<AgentSigner>> {
     let raw = std::fs::read_to_string(path)
         .with_context(|| format!("cannot read Web Bot Auth keys at {path}"))?;
