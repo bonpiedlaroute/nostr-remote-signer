@@ -7,7 +7,7 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use enclave_remote_signer_core::{KeyUnwrapper, Profile};
 use getrandom::SysRng;
 use getrandom::rand_core::UnwrapErr;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -28,6 +28,15 @@ pub async fn open(sealed: &SealedKey, unwrapper: &dyn KeyUnwrapper) -> Result<Si
     SigningKey::try_from(bytes.as_slice()).context("sealed payload is not an Ed25519 key")
 }
 
+/// How a JWK names an Ed25519 key (RFC 8037 §2).
+const KTY: &str = "OKP";
+const CRV: &str = "Ed25519";
+
+/// The public key itself, as a JWK writes it.
+fn x(key: &VerifyingKey) -> String {
+    BASE64URL.encode(key.as_bytes())
+}
+
 /// The members of a public key that its thumbprint covers (RFC 8037 §2), declared in the
 /// order RFC 7638 §3.3 hashes them: lexicographic.
 #[derive(Serialize)]
@@ -37,13 +46,37 @@ struct ThumbprintMembers<'a> {
     x: &'a str,
 }
 
+/// A public key as a key directory lists it, its members in the order the draft writes
+/// them (§5.5.1). There is no member for a private key, and a JWK that has one is not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicJwk {
+    kty: String,
+    crv: String,
+    /// The thumbprint: what the signatures of the key name it by, as `keyid`.
+    kid: String,
+    x: String,
+    #[serde(rename = "use")]
+    usage: String,
+}
+
+pub fn public_jwk(key: &VerifyingKey) -> PublicJwk {
+    PublicJwk {
+        kty: KTY.to_string(),
+        crv: CRV.to_string(),
+        kid: thumbprint(key),
+        x: x(key),
+        usage: "sig".to_string(),
+    }
+}
+
 /// The JWK SHA-256 thumbprint of a public key (RFC 7638), in base64url: what a signature
 /// names its key by, as `keyid`.
 pub fn thumbprint(key: &VerifyingKey) -> String {
     let members = ThumbprintMembers {
-        crv: "Ed25519",
-        kty: "OKP",
-        x: &BASE64URL.encode(key.as_bytes()),
+        crv: CRV,
+        kty: KTY,
+        x: &x(key),
     };
     // No whitespace, members in the order declared: the form RFC 7638 §3 asks for.
     let json = serde_json::to_vec(&members).expect("three strings always serialize");

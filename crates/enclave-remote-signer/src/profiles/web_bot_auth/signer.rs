@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use sfv::{DictionarySerializer, KeyRef, RefBareItem, StringRef};
 use url::Url;
 
@@ -37,6 +37,14 @@ impl SignatureAgent {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Where a website fetches the keys: the URL as it reads it, without the fragment,
+    /// which is never sent.
+    pub fn location(&self) -> Url {
+        let mut location = Url::parse(&self.0).expect("checked when it was parsed");
+        location.set_fragment(None);
+        location
     }
 }
 
@@ -122,6 +130,10 @@ impl AgentSigner {
     /// The name the key signs under.
     pub fn agent(&self) -> &SignatureAgent {
         &self.agent
+    }
+
+    pub fn public_key(&self) -> VerifyingKey {
+        self.key.verifying_key()
     }
 
     /// Signs `method` on `target`, as of `created` (Unix seconds).
