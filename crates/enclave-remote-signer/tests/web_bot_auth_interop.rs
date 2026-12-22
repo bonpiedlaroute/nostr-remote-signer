@@ -7,8 +7,9 @@
 
 #![cfg(feature = "httpsig")]
 
-use cloudflare::{Received, directory, verify};
+use cloudflare::{Received, directory, fetched, verify};
 use ed25519_dalek::SigningKey;
+use enclave_remote_signer::profiles::web_bot_auth::directory::Directory;
 use enclave_remote_signer::profiles::web_bot_auth::keys;
 use enclave_remote_signer::profiles::web_bot_auth::signer::{
     AgentSigner, SignatureAgent, SignatureHeaders, Target, fresh_nonce,
@@ -144,6 +145,45 @@ fn cloudflare_refuses_a_key_the_directory_no_longer_lists() {
     let received = Received::as_sent(sign(&signer(retired), unix_now()));
 
     let refusal = verify(&received, &directory(&[&current]));
+    assert!(
+        matches!(refusal, Err(ImplementationError::NoSuchKey)),
+        "{refusal:?}"
+    );
+}
+
+/// The JWK Set the vault publishes at `AGENT` when it holds `keys`, as a website fetches it.
+fn published(keys: &[&SigningKey]) -> String {
+    let signers: Vec<_> = keys.iter().map(|key| signer((*key).clone())).collect();
+    let directory = serde_json::to_value(Directory::of(&signers)).unwrap();
+    directory[AGENT].to_string()
+}
+
+#[test]
+fn cloudflare_reads_the_directory_the_vault_publishes() {
+    let key = keys::generate();
+    let received = Received::as_sent(sign(&signer(key.clone()), unix_now()));
+
+    verify(&received, &fetched(&published(&[&key])))
+        .expect("the signature names a key Cloudflare finds in the directory");
+}
+
+/// A rotation as the draft describes it (§5.5.2): the new key beside the old one, then
+/// the old one taken out.
+#[test]
+fn cloudflare_follows_a_key_rotation() {
+    let (old, new) = (keys::generate(), keys::generate());
+    let by_old = Received::as_sent(sign(&signer(old.clone()), unix_now()));
+    let by_new = Received::as_sent(sign(&signer(new.clone()), unix_now()));
+
+    // Both published: the agent may sign with either, whichever its credential names.
+    let both = fetched(&published(&[&old, &new]));
+    verify(&by_old, &both).expect("the old key still verifies");
+    verify(&by_new, &both).expect("the new key already verifies");
+
+    // The old key is taken out: what it signed no longer verifies.
+    let only_new = fetched(&published(&[&new]));
+    verify(&by_new, &only_new).expect("the new key verifies alone");
+    let refusal = verify(&by_old, &only_new);
     assert!(
         matches!(refusal, Err(ImplementationError::NoSuchKey)),
         "{refusal:?}"

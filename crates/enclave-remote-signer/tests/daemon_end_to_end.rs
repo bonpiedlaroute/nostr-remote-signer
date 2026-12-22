@@ -465,7 +465,11 @@ mod http {
     use super::*;
     use crate::cloudflare::{self, Received};
 
+    const KEY_DIRECTORY: &str = env!("CARGO_BIN_EXE_key-directory");
+
     const CRAWLER_TOKEN: &str = "token-of-crawler";
+    const DIRECTORY_HOST: &str = "crawler.example";
+    const DIRECTORY_PATH: &str = "/.well-known/http-message-signatures-directory";
     const DIRECTORY: &str = "https://crawler.example/.well-known/http-message-signatures-directory";
 
     /// The policy of the Nostr tests, and `crawler` allowed `burst` requests to one website.
@@ -513,6 +517,7 @@ mod http {
             vec![
                 ("BUNKER_WEB_BOT_AUTH", listing_path),
                 ("BUNKER_HTTP_SOCKET", socket(dir)),
+                ("BUNKER_KEY_DIRECTORY", published(dir)),
             ]
         })
         .await
@@ -520,6 +525,69 @@ mod http {
 
     fn socket(dir: &Path) -> PathBuf {
         dir.join("sign.sock")
+    }
+
+    /// The file the vault writes its public keys to.
+    fn published(dir: &Path) -> PathBuf {
+        dir.join("key_directory.json")
+    }
+
+    /// A running `key-directory`, serving what the vault of `dir` published.
+    struct KeyDirectory {
+        process: Child,
+        address: String,
+    }
+
+    impl KeyDirectory {
+        async fn start(dir: &Path) -> Self {
+            // A port that was free a moment ago.
+            let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = free.local_addr().unwrap().to_string();
+            drop(free);
+
+            let process = Command::new(KEY_DIRECTORY)
+                .env("BUNKER_KEY_DIRECTORY", published(dir))
+                .env("BUNKER_KEY_DIRECTORY_LISTEN", &address)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("the key directory must start");
+            let directory = Self { process, address };
+
+            let deadline = Instant::now() + DAEMON_DEADLINE;
+            while directory.fetch("unknown.example", "/").await.is_err() {
+                assert!(
+                    Instant::now() < deadline,
+                    "the key directory never answered"
+                );
+                tokio::time::sleep(POLL).await;
+            }
+            directory
+        }
+
+        /// What a website gets at `https://<host><path>`, once TLS is terminated: the
+        /// status, the media type and the body.
+        async fn fetch(&self, host: &str, path: &str) -> reqwest::Result<(u16, String, String)> {
+            let response = reqwest::Client::new()
+                .get(format!("http://{}{path}", self.address))
+                .header("host", host)
+                .send()
+                .await?;
+            let status = response.status().as_u16();
+            let media_type = response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            Ok((status, media_type, response.text().await?))
+        }
+    }
+
+    impl Drop for KeyDirectory {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
     }
 
     /// Asks the vault to sign `method` on `url`, as an agent does: one HTTP request on
@@ -603,8 +671,29 @@ mod http {
             received.headers.signature_agent,
             format!("sig1=\"{DIRECTORY}\"")
         );
-        cloudflare::verify(&received, &cloudflare::directory(&[&key]))
+
+        // The website fetches the keys where `Signature-Agent` says, from a process that
+        // holds none, and verifies with what it got.
+        let directory = KeyDirectory::start(&vault.dir).await;
+        let (status, media_type, jwk_set) = directory
+            .fetch(DIRECTORY_HOST, DIRECTORY_PATH)
+            .await
+            .unwrap();
+        assert_eq!(status, 200, "{jwk_set}");
+        assert_eq!(
+            media_type,
+            "application/http-message-signatures-directory+json"
+        );
+        assert!(jwk_set.contains(&keys::thumbprint(&key.verifying_key())));
+        cloudflare::verify(&received, &cloudflare::fetched(&jwk_set))
             .expect("Cloudflare's verifier accepts what the vault signed");
+
+        // The same path on another host names nobody.
+        let (status, _, _) = directory
+            .fetch("other.example", DIRECTORY_PATH)
+            .await
+            .unwrap();
+        assert_eq!(status, 404);
 
         // A connection left open must not keep the vault from stopping.
         let _idle = UnixStream::connect(socket(&vault.dir)).await.unwrap();

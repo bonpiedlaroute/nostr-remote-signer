@@ -2,6 +2,9 @@
 //! arrives and the public keys a directory publishes, it rebuilds the signature base and
 //! computes the thumbprints by itself. Nothing of ours takes part in the verification.
 
+// Each test binary uses its share of this module.
+#![allow(dead_code)]
+
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use ed25519_dalek::SigningKey;
@@ -9,7 +12,7 @@ use enclave_remote_signer::profiles::web_bot_auth::signer::SignatureHeaders;
 use web_bot_auth::components::{
     CoveredComponent, DerivedComponent, HTTPField, HTTPFieldParameters,
 };
-use web_bot_auth::keyring::{KeyRing, Thumbprintable};
+use web_bot_auth::keyring::{JSONWebKeySet, KeyRing, Thumbprintable};
 use web_bot_auth::message_signatures::SignedMessage;
 use web_bot_auth::{ImplementationError, WebBotAuthVerifier};
 
@@ -59,6 +62,15 @@ pub fn directory(keys: &[&SigningKey]) -> KeyRing {
         };
         keyring.try_import_jwk(&jwk).unwrap();
     }
+    keyring
+}
+
+/// The keys a website finds in a JWK Set it fetched, read by Cloudflare's own parser.
+pub fn fetched(jwk_set: &str) -> KeyRing {
+    let jwk_set: JSONWebKeySet = serde_json::from_str(jwk_set).expect("a JWK Set");
+    let mut keyring = KeyRing::default();
+    let refused = keyring.import_jwks(jwk_set);
+    assert!(refused.iter().all(Option::is_none), "{refused:?}");
     keyring
 }
 
