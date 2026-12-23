@@ -22,6 +22,8 @@ use nostr_sdk::prelude::LocalRelay;
 use serde_json::{Value, json};
 
 #[cfg(feature = "httpsig")]
+mod agent;
+#[cfg(feature = "httpsig")]
 mod cloudflare;
 
 /// The vault, and the name it had before: the same program.
@@ -456,13 +458,11 @@ mod http {
     use ed25519_dalek::SigningKey;
     use enclave_remote_signer::profiles::web_bot_auth::keys;
     use enclave_remote_signer::profiles::web_bot_auth::signer::SignatureHeaders;
-    use http_body_util::{BodyExt, Full};
-    use hyper::body::Bytes;
-    use hyper::{Request, StatusCode};
-    use hyper_util::rt::TokioIo;
+    use hyper::StatusCode;
     use tokio::net::UnixStream;
 
     use super::*;
+    use crate::agent;
     use crate::cloudflare::{self, Received};
 
     const KEY_DIRECTORY: &str = env!("CARGO_BIN_EXE_key-directory");
@@ -598,23 +598,9 @@ mod http {
         method: &str,
         url: &str,
     ) -> (StatusCode, Value) {
-        let stream = UnixStream::connect(socket(&vault.dir)).await.unwrap();
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        agent::ask(&socket(&vault.dir), token, method, url)
             .await
-            .unwrap();
-        tokio::spawn(connection);
-
-        let mut request = Request::post("/sign").header("host", "vault");
-        if let Some(token) = token {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-        let body = json!({ "method": method, "url": url }).to_string();
-        let request = request.body(Full::new(Bytes::from(body))).unwrap();
-
-        let response = sender.send_request(request).await.unwrap();
-        let status = response.status();
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&body).unwrap())
+            .unwrap()
     }
 
     /// The lines of the journal that are about HTTP requests, as `agent method authority:

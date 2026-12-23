@@ -7,7 +7,7 @@
 
 #![cfg(feature = "httpsig")]
 
-use cloudflare::{Received, directory, fetched, verify};
+use cloudflare::{Received, directory, fetched, signature_agents, verify};
 use ed25519_dalek::SigningKey;
 use enclave_remote_signer::profiles::web_bot_auth::directory::Directory;
 use enclave_remote_signer::profiles::web_bot_auth::keys;
@@ -15,7 +15,7 @@ use enclave_remote_signer::profiles::web_bot_auth::signer::{
     AgentSigner, SignatureAgent, SignatureHeaders, Target, fresh_nonce,
 };
 use enclave_remote_signer_core::unix_now;
-use web_bot_auth::{ImplementationError, SignatureAgentLink, WebBotAuthError, WebBotAuthVerifier};
+use web_bot_auth::{ImplementationError, WebBotAuthError, WebBotAuthVerifier};
 
 mod cloudflare;
 
@@ -29,7 +29,7 @@ const TARGET: &str = "https://Shop.example/orders/42?page=2";
 const RECEIVED_AUTHORITY: &str = "shop.example";
 const RECEIVED_PATH: &str = "/orders/42";
 
-impl Received {
+impl Received<'static> {
     fn as_sent(headers: SignatureHeaders) -> Self {
         Self {
             method: METHOD,
@@ -57,17 +57,7 @@ fn cloudflare_verifies_what_the_vault_signs() {
     let received = Received::as_sent(sign(&signer(key.clone()), unix_now()));
 
     let verifier = WebBotAuthVerifier::parse(&received).unwrap();
-    let agents: Vec<&str> = verifier
-        .get_signature_agents()
-        .iter()
-        .map(|link| match link {
-            SignatureAgentLink::Directory(url)
-            | SignatureAgentLink::JwksUri(url)
-            | SignatureAgentLink::Cimd(url)
-            | SignatureAgentLink::LegacyDirectory(url) => url.as_str(),
-        })
-        .collect();
-    assert_eq!(agents, [AGENT]);
+    assert_eq!(signature_agents(&verifier), [AGENT]);
 
     verifier
         .verify(&directory(&[&key]), None)

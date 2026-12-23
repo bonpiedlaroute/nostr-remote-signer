@@ -14,17 +14,17 @@ use web_bot_auth::components::{
 };
 use web_bot_auth::keyring::{JSONWebKeySet, KeyRing, Thumbprintable};
 use web_bot_auth::message_signatures::SignedMessage;
-use web_bot_auth::{ImplementationError, WebBotAuthVerifier};
+use web_bot_auth::{ImplementationError, SignatureAgentLink, WebBotAuthVerifier};
 
 /// A request as a website receives it.
-pub struct Received {
-    pub method: &'static str,
-    pub authority: &'static str,
-    pub path: &'static str,
+pub struct Received<'a> {
+    pub method: &'a str,
+    pub authority: &'a str,
+    pub path: &'a str,
     pub headers: SignatureHeaders,
 }
 
-impl SignedMessage for Received {
+impl SignedMessage for Received<'_> {
     fn lookup_component(&self, name: &CoveredComponent) -> Vec<String> {
         let value = match name {
             CoveredComponent::HTTP(HTTPField { name, parameters }) => match name.as_str() {
@@ -72,6 +72,20 @@ pub fn fetched(jwk_set: &str) -> KeyRing {
     let refused = keyring.import_jwks(jwk_set);
     assert!(refused.iter().all(Option::is_none), "{refused:?}");
     keyring
+}
+
+/// Where the request says its agent's keys are published, as the verifier read it.
+pub fn signature_agents(verifier: &WebBotAuthVerifier) -> Vec<&str> {
+    verifier
+        .get_signature_agents()
+        .iter()
+        .map(|link| match link {
+            SignatureAgentLink::Directory(url)
+            | SignatureAgentLink::JwksUri(url)
+            | SignatureAgentLink::Cimd(url)
+            | SignatureAgentLink::LegacyDirectory(url) => url.as_str(),
+        })
+        .collect()
 }
 
 pub fn verify(received: &Received, directory: &KeyRing) -> Result<(), ImplementationError> {
