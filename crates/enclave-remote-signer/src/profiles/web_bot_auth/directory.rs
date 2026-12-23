@@ -89,6 +89,11 @@ pub fn path() -> String {
     crate::env_or("BUNKER_KEY_DIRECTORY", "key_directory.json")
 }
 
+/// Where `key-directory` listens, in plain HTTP: `ip:port`.
+pub fn listen_address() -> String {
+    crate::env_or("BUNKER_KEY_DIRECTORY_LISTEN", "127.0.0.1:7778")
+}
+
 /// Serves the document at `file`, read again for every request: the vault rewrites it
 /// when it starts with other keys, and what is served follows.
 pub async fn serve(listener: TcpListener, file: PathBuf) -> Result<()> {

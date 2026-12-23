@@ -11,7 +11,6 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use enclave_remote_signer::env_or;
 use enclave_remote_signer::profiles::web_bot_auth::directory::{self, Directory};
 use tokio::net::TcpListener;
 
@@ -24,7 +23,7 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let listen: SocketAddr = env_or("BUNKER_KEY_DIRECTORY_LISTEN", "127.0.0.1:7778")
+    let listen: SocketAddr = directory::listen_address()
         .parse()
         .context("BUNKER_KEY_DIRECTORY_LISTEN must be ip:port")?;
     let file = PathBuf::from(directory::path());
