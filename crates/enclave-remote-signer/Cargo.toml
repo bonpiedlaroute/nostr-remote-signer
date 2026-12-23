@@ -93,6 +93,10 @@ required-features = ["fake-kms"]
 name = "seal_web_bot_auth"
 required-features = ["httpsig"]
 
+[[example]]
+name = "sign_http"
+required-features = ["httpsig"]
+
 [[bin]]
 name = "leak_probe"
 path = "src/bin/leak_probe.rs"
