@@ -188,6 +188,70 @@ cargo run -q --example sign -- "$URI&secret=$(cat my-agent.token)"   # Error: Re
 jq -c . audit.log
 ```
 
+### The same for HTTP requests
+
+Web Bot Auth, with the files of the quickstart. An agent gets a request signed for a
+website the policy allows, is refused for another, and the journal has both.
+
+**Terminal 1: stop the vault (Ctrl-C), give it a key for HTTP requests, start it again**
+
+```bash
+# The agent's key, generated and sealed locally, never displayed. Prints its keyid.
+cargo run -q --features httpsig --example seal_web_bot_auth -- crawler.sealed.json
+echo '[{ "key": "crawler.sealed.json",
+         "signature_agent": "https://crawler.example/.well-known/http-message-signatures-directory" }]' > web_bot_auth.json
+
+# The policy: `crawler` may sign requests to example.com, and to nothing else.
+jq '.web_bot_auth.agents.crawler = {allowed_domains: ["example.com"],
+                                    rate_limit: {burst: 10, per_second: 1.0}}' policy.json > policy.new && mv policy.new policy.json
+
+# Its token, and its entry among the agents.
+(umask 077; openssl rand -hex 32 | tr -d '\n' > crawler.token)
+jq --arg id '<keyid printed by seal_web_bot_auth>' \
+   --arg h "$(openssl dgst -sha256 -r < crawler.token | cut -d' ' -f1)" \
+   '.agents += [{name: "crawler", profile: "web-bot-auth", identity: $id, token_sha256: $h}]' \
+   agents.json > agents.new && mv agents.new agents.json
+
+BUNKER_WEB_BOT_AUTH=web_bot_auth.json cargo run -q --features httpsig --bin enclave-signerd
+```
+
+**Terminal 3: the agent**
+
+```bash
+# The public keys, served by a process that holds no key.
+cargo run -q --features httpsig --bin key-directory &
+
+# Allowed: signed, then verified the way a website does it.
+cargo run -q --features httpsig --example sign_http -- crawler.token https://example.com/orders/42
+
+# Not allowed: refused, and nothing is signed.
+cargo run -q --features httpsig --example sign_http -- crawler.token https://bank.example/transfer
+
+jq -c 'select(.profile == "web-bot-auth")' audit.log
+kill %1
+```
+
+```
+✅ signed by a key this process never held
+      Signature-Agent : sig1="https://crawler.example/.well-known/http-message-signatures-directory"
+      Signature-Input : sig1=("@authority" "@method" "@path" "signature-agent";key="sig1");created=…
+      Signature       : sig1=:S5oG…NAQ==:
+
+✅ accepted by a website: Cloudflare's web-bot-auth, with the keys published at
+      https://crawler.example/.well-known/http-message-signatures-directory
+
+Error: refused by the vault (403): {"error":"domain_not_allowed"}
+```
+
+```json
+{"agent":"crawler","at":1797980605,"authority":"example.com","caller":null,"decision":"approved","identity":"CdS4…qgw","kind":null,"method":"GET","profile":"web-bot-auth","reason":null}
+{"agent":"crawler","at":1797980605,"authority":"bank.example","caller":null,"decision":"denied","identity":"CdS4…qgw","kind":null,"method":"GET","profile":"web-bot-auth","reason":"domain_not_allowed"}
+```
+
+`sign_http` holds a token and no key. It checks the signature itself, with Cloudflare's
+`web-bot-auth` and the keys `key-directory` serves: nothing of the vault takes part in
+the verification. The journal names the website, never the path.
+
 ## Configuration
 
 `enclave-signerd` reads environment variables and three files. Every file is local to
