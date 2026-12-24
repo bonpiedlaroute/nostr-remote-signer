@@ -31,6 +31,8 @@ heartbeat=$!
 rm -f "$SOCKET"
 # forward-listen: the ports the host reaches in the enclave, at CID 1. 7003 is the
 # vault's Web Bot Auth socket (enclave/parent.sh, ENCLAVE_CID=1).
+# vhost-device-vsock 0.3.0 resets a connection that sends before the enclave has accepted
+# it, as any client of that socket does: leave it 10 ms. The kernel's own vsock loopback does not.
 vhost-device-vsock --vm "guest-cid=4,forward-cid=1,forward-listen=9001+7003,socket=$SOCKET" \
     >"$LOGS/vsock.log" 2>&1 &
 vsock=$!

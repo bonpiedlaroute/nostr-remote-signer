@@ -23,7 +23,7 @@ RUN cargo build --release --locked -p enclave-remote-signer \
 # enclave image.
 RUN cargo build --release --locked -p enclave-remote-signer \
       --bin bunker-relay --bin journal-sink --example sign \
-      ${WEB_BOT_AUTH:+--features httpsig --bin key-directory}
+      ${WEB_BOT_AUTH:+--features httpsig --bin key-directory --example sign_http}
 
 FROM scratch
 COPY --from=build /src/target/release/enclave-signerd /src/target/release/enclave-init /
