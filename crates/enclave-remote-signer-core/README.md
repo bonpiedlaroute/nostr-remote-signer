@@ -1,6 +1,6 @@
 # enclave-remote-signer-core
 
-The Apache-2.0 core of [enclave-remote-signer](https://github.com/bonpiedlaroute/nostr-remote-signer),
+The Apache-2.0 core of [enclave-remote-signer](https://github.com/bonpiedlaroute/enclave-remote-signer),
 a signing vault for AI agents: Nostr events (NIP-46) and HTTP requests (Web Bot Auth).
 
 - `KeyUnwrapper` is the root-of-trust boundary: a backend wraps and unwraps a 32-byte data key,

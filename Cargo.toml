@@ -6,7 +6,7 @@ resolver = "3"
 version      = "0.2.0"
 edition      = "2024"
 rust-version = "1.95"
-repository   = "https://github.com/bonpiedlaroute/nostr-remote-signer"
+repository   = "https://github.com/bonpiedlaroute/enclave-remote-signer"
 
 [workspace.dependencies]
 nostr              = { version = "0.45", features  = ["std", "os-rng", "nip46"] }

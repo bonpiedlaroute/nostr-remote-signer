@@ -1,6 +1,6 @@
 //!  Acceptance test: obtain a signed event while holding no key for the signed identity
 //!
-//! Usage: cargo run -p nostr-remote-siger --example sign -- 'bunker://...'
+//! Usage: cargo run -p enclave-remote-signer --example sign -- 'bunker://...'
 //!
 //! What this proves, and it is the whole of the point of the project: this process generates an
 //! EPHEMERAL transport key, asks the bunker who it signs for, and receives a fullly signed event

@@ -133,8 +133,8 @@ Requires Rust 1.95+, `openssl` and `jq`. Three terminals.
 **Terminal 1: keys and configuration**
 
 ```bash
-git clone https://github.com/bonpiedlaroute/nostr-remote-signer
-cd nostr-remote-signer
+git clone https://github.com/bonpiedlaroute/enclave-remote-signer
+cd enclave-remote-signer
 
 # The root of trust. Keep this passphrase safe: it is the only way to open the keys.
 printf 'passphrase: '; read -rs BUNKER_PASSPHRASE; echo; export BUNKER_PASSPHRASE
@@ -156,7 +156,7 @@ identity.
 **Terminal 2: the relay, first**
 
 ```bash
-cd nostr-remote-signer
+cd enclave-remote-signer
 BUNKER_RELAY_SIGNERS='<public key printed for signer.sealed.json>' \
     cargo run -q --bin bunker-relay
 ```
@@ -175,7 +175,7 @@ program.
 **Terminal 3: an agent**
 
 ```bash
-cd nostr-remote-signer
+cd enclave-remote-signer
 
 # A token for the agent, readable by you only. Register its hash, then reload.
 (umask 077; openssl rand -hex 32 | tr -d '\n' > my-agent.token)
