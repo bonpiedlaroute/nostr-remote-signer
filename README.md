@@ -1,14 +1,21 @@
 # enclave-remote-signer
 
-A NIP-46 remote signer for Nostr agents. The agent host holds no secret key, only a
-revocable credential. The vault holds the keys, applies a default-deny policy, journals
-every decision, and cuts an agent off on its next request when you revoke it.
+A signing vault for AI agents. The agent host holds no secret key, only a revocable
+credential. The vault holds the keys, applies a default-deny policy, journals every
+decision, and cuts an agent off on its next request when you revoke it.
 
-Works with any NIP-46 client. Demonstrated against a self-hosted Buzz relay.
+It signs for two protocols:
+
+- **Nostr**, as a NIP-46 remote signer. Works with any NIP-46 client. Demonstrated against
+  a self-hosted Buzz relay.
+- **HTTP requests**, with Web Bot Auth (RFC 9421), when built with `--features httpsig`.
+  Its signatures are verified by Cloudflare's `web-bot-auth` library.
 
 > **Status: pre-release, unaudited.** Do not trust it with a key you cannot afford to lose.
 
 ## How it works
+
+For Nostr; [Web Bot Auth](#web-bot-auth) has its own diagram below.
 
 ```
   agent host                   bunker-relay                  enclave-signerd (the vault)
@@ -39,7 +46,7 @@ protocol. The core knows no protocol; a profile does not know where trust comes 
 ```
 ┌─ the vault: one process ───────────────────────────────────────────────────┐
 │ ┌──────────────────────────────────┐  ┌──────────────────────────────────┐ │
-│ │ nostr                            │  │ web-bot-auth (in progress)       │ │
+│ │ nostr                            │  │ web-bot-auth                     │ │
 │ │ arrives      NIP-46, via a relay │  │ arrives      local API           │ │
 │ │ key type     secp256k1 (Schnorr) │  │ key type     ed25519             │ │
 │ │ signs        Nostr events        │  │ signs        HTTP requests       │ │
@@ -62,8 +69,8 @@ protocol. The core knows no protocol; a profile does not know where trust comes 
 
 - A **key type** is a signature algorithm: `secp256k1` (Schnorr, BIP-340) or `ed25519`.
 - A **signing profile** is one protocol: how requests arrive, what gets signed, and what
-  the policy can allow. Nostr is the first profile; Web Bot Auth (HTTP message
-  signatures, RFC 9421) is in progress.
+  the policy can allow. There are two: Nostr, and Web Bot Auth (HTTP message
+  signatures, RFC 9421), built with `--features httpsig`.
 - **A key belongs to one profile.** A sealed key names its profile and its key type, and
   both are authenticated together with the key: change the label, and the key no longer
   opens. A profile opens only the keys sealed for it, so a Nostr key can never sign an
@@ -71,7 +78,7 @@ protocol. The core knows no protocol; a profile does not know where trust comes 
 - Whatever the profile, a request goes through the same checks in the same order (rate
   limit, credential, policy) and leaves one journal line.
 
-### Web Bot Auth (in progress)
+### Web Bot Auth
 
 A website can ask automated clients to prove who they are by signing their requests
 (HTTP message signatures, RFC 9421, as profiled by the IETF draft
@@ -111,7 +118,7 @@ over a local socket, not over Nostr:
 |---|---|
 | **Key custody** | Keys are sealed at rest by envelope encryption: a random data key (XChaCha20-Poly1305) wrapped by a root of trust, unwrapped once per key at boot. `enclave-signerd` uses a passphrase (`age`, scrypt) by default, or AWS KMS when built with `--features aws`. In an AWS Nitro Enclave, KMS releases the data keys to the measured image only ([proof](#proof-attested-key-release)). |
 | **Memory hygiene** | Core dumps disabled, all memory locked against swap (`mlockall`, Linux only: macOS does not implement it), secrets zeroized on drop, `Debug` output redacted. A test runs the binary and searches its whole output for the key. |
-| **Policy** | Default-deny allowlist of NIP-46 methods and event kinds (`policy.json`). |
+| **Policy** | Default-deny allowlist (`policy.json`): NIP-46 methods and event kinds for Nostr, domains per agent for HTTP requests. |
 | **Rate limits** | Token buckets per caller and for the whole bunker, checked before anything else. |
 | **Agents** | Each agent has a random token; the vault stores only its SHA-256. One agent acts for one identity. |
 | **Revocation** | Remove the agent from `agents.json`, send `SIGHUP`: its next request is refused, open session included. An invalid file revokes every agent instead of keeping a stale list. |
