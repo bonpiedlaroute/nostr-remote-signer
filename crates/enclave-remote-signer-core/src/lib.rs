@@ -1,4 +1,4 @@
-//! Protocol core for a NIP-46 remote signer: traits and shared types.
+//! Protocol-neutral core of a signing vault: traits and shared types.
 //!
 //! Apache-2.0 on purpose — this is the crate an upstream project can adopt.
 

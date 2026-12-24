@@ -1,6 +1,6 @@
 [package]
 name        = "enclave-remote-signer-core"
-description = "Traits for a NIP-46 remote signer: the root-of-trust boundary and the audit record."
+description = "Traits for a multi-protocol signing vault: the root-of-trust boundary and the audit record."
 license     = "Apache-2.0"
 readme      = "README.md"
 keywords    = ["nostr", "nip-46", "signer", "custody", "audit"]

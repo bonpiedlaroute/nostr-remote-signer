@@ -1,6 +1,6 @@
 [package]
 name        = "enclave-remote-signer"
-description = "NIP-46 remote signer daemon with key custody, policy enforcement and audit."
+description = "Signing vault for AI agents: Nostr events (NIP-46) and HTTP requests (Web Bot Auth), with key custody, policy and audit."
 license     = "AGPL-3.0-or-later"
 readme      = "../../README.md"
 keywords    = ["nostr", "nip-46", "signer", "kms", "enclave"]

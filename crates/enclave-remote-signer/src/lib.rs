@@ -1,4 +1,5 @@
-//! Custody, policy and audit for a NIP-46 remote signer.
+//! Custody, policy and audit for a signing vault: Nostr events over NIP-46 and, with the
+//! `httpsig` feature, HTTP requests with Web Bot Auth.
 //!
 //! AGPL-3.0: the daemon side. The reusable traits live in `enclave-remote-signer-core`,
 //! under Apache-2.0.
